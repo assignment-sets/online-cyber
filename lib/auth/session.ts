@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { getSupabaseAdmin } from "@/lib/db/supabase-admin";
+import { isGeofenceEnabled } from "@/lib/geo/geofence";
 import {
   ADMIN_SESSION_COOKIE_NAME,
   DEFAULT_SESSION_TTL_SECONDS,
@@ -81,6 +82,10 @@ export async function requireStaff(): Promise<StaffSession> {
     throw new AuthError(401, "Authentication required.");
   }
 
+  if (isGeofenceEnabled() && session.geoVerified !== true) {
+    throw new AuthError(403, "Admin access is restricted to the shop location.");
+  }
+
   const supabase = getSupabaseAdmin();
   const { data: staff, error } = await supabase
     .from("staff_users")
@@ -104,6 +109,7 @@ export async function requireStaff(): Promise<StaffSession> {
     staffId: staff.id,
     username: staff.username,
     role: staff.role,
+    ...(session.geoVerified === true ? { geoVerified: true } : {}),
     iat: session.iat,
     exp: session.exp,
   };

@@ -6,17 +6,28 @@ import {
   InboxIcon,
   LayersIcon,
   LogOutIcon,
+  MapPinOffIcon,
   ReceiptIndianRupeeIcon,
   ShieldCheckIcon,
   StoreIcon,
   UsersIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { requestBrowserLocation } from "@/lib/geo/browser-location";
 import { cn } from "@/lib/utils";
 import {
   extractApiError,
@@ -28,6 +39,8 @@ import { QueueTab } from "./queue-tab";
 import { ServicesTab } from "./services-tab";
 import { ShopTab } from "./shop-tab";
 import { StaffTab } from "./staff-tab";
+
+const GEO_VERIFY_INTERVAL_MS = 2 * 60 * 1000;
 
 interface AdminTerminalProps {
   staff: AdminStaffSession;
@@ -67,6 +80,72 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
   const [shopError, setShopError] = useState<string | null>(null);
   const [togglingShop, setTogglingShop] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [geoBlockedReason, setGeoBlockedReason] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    async function checkLocation() {
+      const locationResult = await requestBrowserLocation({
+        enableHighAccuracy: true,
+        timeout: 10_000,
+        maximumAge: 0,
+      });
+
+      if (!active) return;
+
+      try {
+        const response = await fetch("/api/admin/geo-verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            locationResult.ok ? { location: locationResult.coords } : {}
+          ),
+        });
+
+        if (!active) return;
+
+        if (response.status === 401) {
+          router.push("/admin/login");
+          router.refresh();
+          return;
+        }
+
+        if (response.status === 403) {
+          const payload = (await response.json().catch(() => null)) as {
+            error?: string;
+          } | null;
+          setGeoBlockedReason(
+            !locationResult.ok
+              ? locationResult.message
+              : (payload?.error ??
+                  "Access blocked: you are outside the authorized shop area.")
+          );
+        }
+      } catch {
+        // Ignore transient network errors during background geo checks.
+      }
+    }
+
+    void checkLocation();
+
+    const intervalId = window.setInterval(() => {
+      void checkLocation();
+    }, GEO_VERIFY_INTERVAL_MS);
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === "visible") {
+        void checkLocation();
+      }
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [router]);
 
   const loadShop = useCallback(async () => {
     setShopLoading(true);
@@ -144,6 +223,50 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
   }
 
   const isOwner = staff.role === "owner";
+
+  if (geoBlockedReason) {
+    return (
+      <main className="flex min-h-screen items-center justify-center px-4 py-12">
+        <Card className="w-full max-w-md border-destructive/30">
+          <CardHeader className="border-b bg-destructive/5 pb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-destructive text-destructive-foreground">
+                <MapPinOffIcon className="size-4" aria-hidden="true" />
+              </div>
+              <div>
+                <CardTitle className="text-balance">
+                  <h1>Admin Access Blocked</h1>
+                </CardTitle>
+                <CardDescription>
+                  Location verification failed for{" "}
+                  <span translate="no">onlineCyber</span>
+                </CardDescription>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent className="pt-4">
+            <Alert variant="destructive">
+              <MapPinOffIcon aria-hidden="true" />
+              <AlertTitle>Session terminated</AlertTitle>
+              <AlertDescription>{geoBlockedReason}</AlertDescription>
+            </Alert>
+          </CardContent>
+          <CardFooter>
+            <Button
+              type="button"
+              className="w-full"
+              onClick={() => {
+                router.push("/admin/login");
+                router.refresh();
+              }}
+            >
+              Return to Sign In
+            </Button>
+          </CardFooter>
+        </Card>
+      </main>
+    );
+  }
 
   return (
     <div className="flex min-h-screen flex-col">

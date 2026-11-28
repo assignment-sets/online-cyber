@@ -74,6 +74,12 @@ export function isPostgresErrorCode(
 
 export const SERVICE_SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+export const GeoLocationSchema = z.object({
+  latitude: z.number().finite().min(-90).max(90),
+  longitude: z.number().finite().min(-180).max(180),
+  accuracy: z.number().finite().nonnegative().optional(),
+});
+
 export const ServiceSlugSchema = z
   .string()
   .trim()

@@ -99,6 +99,7 @@ beforeEach(() => {
   process.env = {
     ...ORIGINAL_ENV,
     ADMIN_SESSION_SECRET: TEST_SECRET,
+    SHOP_GEO_ENABLED: "false",
   };
   mockCookies.mockReset();
   mockGetSupabaseAdmin.mockReset();
@@ -522,5 +523,43 @@ describe("Next.js 16 proxy.ts", () => {
 
     expect(res.status).toBe(200);
     expect(res.headers.get("location")).toBeNull();
+  });
+
+  it("enforces geoVerified session claim in requireStaff when SHOP_GEO_ENABLED=true", async () => {
+    process.env.SHOP_GEO_ENABLED = "true";
+
+    const unverifiedToken = signSessionToken({
+      staffId: "staff-1",
+      username: "owner",
+      role: "owner",
+    });
+    mockCookies.mockResolvedValue(
+      createCookieStore({ [ADMIN_SESSION_COOKIE_NAME]: unverifiedToken })
+    );
+
+    await expect(requireStaff()).rejects.toMatchObject({ status: 403 });
+
+    const verifiedToken = signSessionToken({
+      staffId: "staff-1",
+      username: "owner",
+      role: "owner",
+      geoVerified: true,
+    });
+    mockCookies.mockResolvedValue(
+      createCookieStore({ [ADMIN_SESSION_COOKIE_NAME]: verifiedToken })
+    );
+    const db = createSupabaseStaffMock({
+      data: {
+        id: "staff-1",
+        username: "owner",
+        role: "owner",
+        is_active: true,
+      },
+      error: null,
+    });
+    mockGetSupabaseAdmin.mockReturnValue(db.client);
+
+    const staff = await requireStaff();
+    expect(staff.geoVerified).toBe(true);
   });
 });

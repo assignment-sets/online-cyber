@@ -3,11 +3,17 @@ import { z } from "zod";
 import { verifyPassword } from "@/lib/auth/password";
 import { setStaffSessionCookie, signSessionToken } from "@/lib/auth/session";
 import { getSupabaseAdmin } from "@/lib/db/supabase-admin";
-import { handleAdminRouteError, parseJsonBody } from "../_utils";
+import { isGeofenceEnabled, verifyShopProximity } from "@/lib/geo/geofence";
+import {
+  GeoLocationSchema,
+  handleAdminRouteError,
+  parseJsonBody,
+} from "../_utils";
 
 const LoginBodySchema = z.object({
   username: z.string().trim().min(1, "Username is required."),
   password: z.string().min(1, "Password is required."),
+  location: GeoLocationSchema.optional(),
 });
 
 /**
@@ -17,7 +23,7 @@ const LoginBodySchema = z.object({
 export async function POST(request: Request): Promise<NextResponse> {
   try {
     const body = await parseJsonBody(request);
-    const { username, password } = LoginBodySchema.parse(body);
+    const { username, password, location } = LoginBodySchema.parse(body);
 
     const supabase = getSupabaseAdmin();
     const { data: staff, error } = await supabase
@@ -53,10 +59,35 @@ export async function POST(request: Request): Promise<NextResponse> {
       );
     }
 
+    const geofenceEnabled = isGeofenceEnabled();
+    if (geofenceEnabled) {
+      if (!location) {
+        return NextResponse.json(
+          {
+            error:
+              "Location permission is required to sign in to the admin portal.",
+          },
+          { status: 403 }
+        );
+      }
+
+      const geoCheck = verifyShopProximity(location);
+      if (!geoCheck.allowed) {
+        return NextResponse.json(
+          {
+            error:
+              "Access denied: you are outside the authorized shop area.",
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     const token = signSessionToken({
       staffId: staff.id,
       username: staff.username,
       role: staff.role,
+      ...(geofenceEnabled ? { geoVerified: true } : {}),
     });
     await setStaffSessionCookie(token);
 

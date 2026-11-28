@@ -77,6 +77,7 @@ vi.mock("@/lib/logger", () => ({
 }));
 
 import { handleAdminRouteError } from "@/app/api/admin/_utils";
+import { POST as geoVerifyPost } from "@/app/api/admin/geo-verify/route";
 import { POST as loginPost } from "@/app/api/admin/login/route";
 import { POST as logoutPost } from "@/app/api/admin/logout/route";
 import { GET as meGet } from "@/app/api/admin/me/route";
@@ -286,6 +287,7 @@ function setSessionCookie(staff: {
   staffId: string;
   username: string;
   role: "owner" | "admin";
+  geoVerified?: boolean;
 }) {
   const token = signSessionToken(staff);
   const store = createCookieStore({ [ADMIN_SESSION_COOKIE_NAME]: token });
@@ -314,6 +316,7 @@ beforeEach(() => {
   process.env = {
     ...ORIGINAL_ENV,
     ADMIN_SESSION_SECRET: TEST_SECRET,
+    SHOP_GEO_ENABLED: "false",
   };
   mockCookies.mockReset();
   mockConnection.mockClear();
@@ -1359,5 +1362,131 @@ describe("Work Queue, Lost-Token Search & Fulfillment Workflows", () => {
       method: "limit",
       args: [200],
     });
+  });
+
+  it("enforces shop geofence on POST /api/admin/login and POST /api/admin/geo-verify", async () => {
+    process.env.SHOP_GEO_ENABLED = "true";
+    process.env.SHOP_GEO_LAT = "22.623802800351672";
+    process.env.SHOP_GEO_LNG = "88.43036642205256";
+    process.env.SHOP_GEO_RADIUS_METERS = "250";
+
+    const passwordHash = await hashPassword("secret-pass-123");
+    const cookieStore = createCookieStore();
+    mockCookies.mockResolvedValue(cookieStore);
+
+    // 1. Login without location -> 403
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        {
+          data: {
+            id: "staff-admin-1",
+            username: "desk1",
+            role: "admin",
+            password_hash: passwordHash,
+            is_active: true,
+          },
+          error: null,
+        },
+      ]).client
+    );
+    const missingLocRes = await loginPost(
+      makeJsonRequest("http://localhost/api/admin/login", "POST", {
+        username: "desk1",
+        password: "secret-pass-123",
+      })
+    );
+    expect(missingLocRes.status).toBe(403);
+    expect(cookieStore.setCalls).toHaveLength(0);
+
+    // 2. Login outside radius -> 403
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        {
+          data: {
+            id: "staff-admin-1",
+            username: "desk1",
+            role: "admin",
+            password_hash: passwordHash,
+            is_active: true,
+          },
+          error: null,
+        },
+      ]).client
+    );
+    const outsideRes = await loginPost(
+      makeJsonRequest("http://localhost/api/admin/login", "POST", {
+        username: "desk1",
+        password: "secret-pass-123",
+        location: { latitude: 22.63, longitude: 88.43036642205256 },
+      })
+    );
+    expect(outsideRes.status).toBe(403);
+    expect(cookieStore.setCalls).toHaveLength(0);
+
+    // 3. Login inside radius -> 200 and sets cookie
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        {
+          data: {
+            id: "staff-admin-1",
+            username: "desk1",
+            role: "admin",
+            password_hash: passwordHash,
+            is_active: true,
+          },
+          error: null,
+        },
+      ]).client
+    );
+    const insideRes = await loginPost(
+      makeJsonRequest("http://localhost/api/admin/login", "POST", {
+        username: "desk1",
+        password: "secret-pass-123",
+        location: {
+          latitude: 22.623802800351672,
+          longitude: 88.43036642205256,
+          accuracy: 149,
+        },
+      })
+    );
+    expect(insideRes.status).toBe(200);
+    expect(cookieStore.setCalls).toHaveLength(1);
+
+    // 4. Periodic geo-verify inside radius -> 200
+    const activeStore = setSessionCookie({
+      staffId: "staff-admin-1",
+      username: "desk1",
+      role: "admin",
+      geoVerified: true,
+    });
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: "staff-admin-1", username: "desk1", role: "admin" }),
+      ]).client
+    );
+    const verifyOkRes = await geoVerifyPost(
+      makeJsonRequest("http://localhost/api/admin/geo-verify", "POST", {
+        location: {
+          latitude: 22.623802800351672,
+          longitude: 88.43036642205256,
+        },
+      })
+    );
+    expect(verifyOkRes.status).toBe(200);
+    expect(activeStore.deleteCalls).toHaveLength(0);
+
+    // 5. Periodic geo-verify outside radius -> 403 and clears session cookie
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: "staff-admin-1", username: "desk1", role: "admin" }),
+      ]).client
+    );
+    const verifyFailRes = await geoVerifyPost(
+      makeJsonRequest("http://localhost/api/admin/geo-verify", "POST", {
+        location: { latitude: 22.63, longitude: 88.43036642205256 },
+      })
+    );
+    expect(verifyFailRes.status).toBe(403);
+    expect(activeStore.deleteCalls).toContain(ADMIN_SESSION_COOKIE_NAME);
   });
 });

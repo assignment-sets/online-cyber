@@ -11,6 +11,7 @@ export interface StaffSession {
   staffId: string;
   username: string;
   role: StaffRole;
+  geoVerified?: boolean;
   iat: number;
   exp: number;
 }
@@ -52,6 +53,7 @@ export function signSessionToken(
     staffId: payload.staffId,
     username: payload.username,
     role: payload.role,
+    ...(payload.geoVerified === true ? { geoVerified: true } : {}),
     iat,
     exp,
   };
@@ -138,6 +140,7 @@ export function verifySessionToken(token: string): StaffSession | null {
     staffId: record.staffId,
     username: record.username,
     role: record.role,
+    ...(record.geoVerified === true ? { geoVerified: true } : {}),
     iat: record.iat,
     exp: record.exp,
   };

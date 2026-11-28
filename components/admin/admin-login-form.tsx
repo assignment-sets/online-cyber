@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import { requestBrowserLocation } from "@/lib/geo/browser-location";
 
 /**
  * Staff authentication form for the internal `/admin` terminal.
@@ -33,7 +34,10 @@ export function AdminLoginForm() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [missingUsername, setMissingUsername] = useState(false);
   const [missingPassword, setMissingPassword] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitPhase, setSubmitPhase] = useState<
+    "idle" | "locating" | "signing-in"
+  >("idle");
+  const isSubmitting = submitPhase !== "idle";
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -54,8 +58,11 @@ export function AdminLoginForm() {
       return;
     }
 
-    setIsSubmitting(true);
+    setSubmitPhase("locating");
     try {
+      const locationResult = await requestBrowserLocation();
+      setSubmitPhase("signing-in");
+
       const response = await fetch("/api/admin/login", {
         method: "POST",
         headers: {
@@ -64,6 +71,7 @@ export function AdminLoginForm() {
         body: JSON.stringify({
           username: trimmedUsername,
           password,
+          ...(locationResult.ok ? { location: locationResult.coords } : {}),
         }),
       });
 
@@ -72,6 +80,10 @@ export function AdminLoginForm() {
       } | null;
 
       if (!response.ok) {
+        if (response.status === 403 && !locationResult.ok) {
+          setErrorMessage(locationResult.message);
+          return;
+        }
         setErrorMessage(
           payload?.error ?? "Invalid username or password."
         );
@@ -83,7 +95,7 @@ export function AdminLoginForm() {
     } catch {
       setErrorMessage("Network error while signing in. Please try again.");
     } finally {
-      setIsSubmitting(false);
+      setSubmitPhase("idle");
     }
   }
 
@@ -159,7 +171,11 @@ export function AdminLoginForm() {
         <CardFooter className="mt-4">
           <Button type="submit" className="w-full" disabled={isSubmitting}>
             {isSubmitting ? <Spinner data-icon="inline-start" /> : null}
-            {isSubmitting ? "Signing in…" : "Sign In"}
+            {submitPhase === "locating"
+              ? "Verifying location…"
+              : submitPhase === "signing-in"
+                ? "Signing in…"
+                : "Sign In"}
           </Button>
         </CardFooter>
       </form>
