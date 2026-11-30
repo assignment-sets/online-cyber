@@ -1,31 +1,31 @@
 # Notification, Live Queue & Staff Coordination — Specification
 
-> **Status:** Draft / Requirements Capture (Behavioral Spec — implementation details TBD)  
+> **Status:** Implemented / Active Specification  
 > **Scope:** `/admin` Terminal (`Admin` & `Owner` roles only). Customer-facing storefront and token-lookup flows are explicitly out of scope.
 
 ---
 
 ## 1. Core Objectives & Boundaries
 
-1. **Staff-Only Browser Notifications:** Deliver OS/browser-level push notifications via the Browser Notification API to authenticated `Admin` and `Owner` users—even when `/admin` is in a background tab, minimized, or the user is working in another application (e.g., Microsoft Teams).
+1. **Staff-Only Browser Notifications:** Deliver OS/browser-level push notifications via the **Web Push API** (`public/sw.js` + VAPID + `web-push`) to authenticated `Admin` and `Owner` users—even when `/admin` is in a background tab, minimized, or the user is working in another application (e.g., Microsoft Teams).
 2. **No In-App Notification Feed:** Do not build an in-app bell/inbox UI; the `/admin` work queue itself is the source of truth, and browser notifications serve purely as external attention triggers.
 3. **No Customer Notifications:** Customers track progress exclusively via the Token Lookup flow.
-4. **Coupled Prerequisites:** A notification system without live queue updates and work claiming causes duplicate effort and missed jobs. This spec therefore covers four coupled pillars:
-   - Event model & browser notification delivery
+4. **Coupled Pillars:**
+   - Event model & Web Push delivery
    - Online staff presence tracking & fan-out
-   - Burst/spam protection
-   - Live queue syncing and job assignment/claiming
+   - Atomic burst protection / anti-spam (`20s` cooldown)
+   - Live queue polling (`15s` interval) and job assignment/claiming
 
 ---
 
 ## 2. Trigger Events
 
-Notifications must be driven by explicit, well-defined domain events rather than ad-hoc triggers.
+Notifications are driven by an explicit typed dispatcher (`StaffEvent` union) executed asynchronously via Next.js `after()` so customer responses are never delayed or broken by push delivery.
 
 | Event | Trigger Condition | Excluded States |
 | :--- | :--- | :--- |
-| `WORK_SUBMITTED` (v1 Primary) | A service request transitions into `PENDING` (uploads finalized and any required advance payment settled). | `INITIATED`, `DRAFT_AWAITING_ADVANCE` (incomplete/unpaid drafts must **never** trigger notifications). |
-| Future Events (Extensible) | Schema/dispatcher should support additional staff events later (e.g., `WORK_ASSIGNED`, `WORK_REASSIGNED`, `WORK_UNASSIGNED`). | — |
+| `WORK_SUBMITTED` (v1 Primary) | A service request transitions into `PENDING` across fast-path creation, upload finalization, or 50% advance checkout. | `INITIATED`, `DRAFT_AWAITING_ADVANCE` (incomplete/unpaid drafts must **never** trigger notifications). |
+| Future Events (Extensible) | Typed union/dispatcher supports adding staff events later (e.g., `WORK_ASSIGNED`, `WORK_REASSIGNED`, `WORK_UNASSIGNED`). | — |
 
 ---
 
@@ -33,36 +33,40 @@ Notifications must be driven by explicit, well-defined domain events rather than
 
 ### 3.1 Definition of "Online"
 A staff member (`Admin` or `Owner`) is considered **online** when:
-- They hold a valid, authenticated `/admin` session, **and**
-- They have an active `/admin` browser client registered as online (e.g., via active session/tab presence or registered push subscription), **and**
-- Browser notification permission is `granted` (or tracked separately from delivery capability so presence remains accurate).
+- Their `staff_users` account is active (`is_active = true`), **and**
+- At least one `/admin` browser tab (`(staff_id, client_id)` in `staff_presence`) has sent a heartbeat within the **`90s` online TTL** (`30s` client heartbeat interval, active even in background tabs).
+
+Notification delivery capability is tracked separately via per-device push subscriptions (`staff_push_subscriptions` keyed by `(staff_id, endpoint)`).
 
 ### 3.2 Fan-Out Behavior
-- When `WORK_SUBMITTED` fires, the system must **fan out** the notification to **all** currently online `Admin` and `Owner` accounts simultaneously.
-- Multiple `Admin` accounts and the `Owner` account may be logged in concurrently; all eligible online staff must be notified.
+- When `WORK_SUBMITTED` fires, the system queries currently online staff (`getOnlineStaff()`) and fans out the Web Push payload to all of their registered browser subscriptions simultaneously (deduplicated by `endpoint`).
+- Multiple `Admin` accounts and the `Owner` account may be logged in concurrently; all online, subscribed staff receive the alert.
 
 ### 3.3 Presence & Delivery Edge Cases
-- **Permission Lifecycle:** Prompt/allow staff to grant browser notification permission explicitly; handle `default`, `granted`, and `denied` states gracefully without breaking the `/admin` UI.
-- **Stale / Closed Sessions:** Presence must expire when a tab/browser closes, network drops, or the staff session expires/logs out (so offline staff are not treated as online targets).
-- **Multi-Tab / Multi-Device:** A single staff user with multiple open `/admin` tabs or devices should not receive broken presence state or redundant identical notification spam.
-- **Clicking a Notification:** Focusing/opening the notification should bring the `/admin` terminal (and relevant request, if applicable) into focus.
+- **Permission Lifecycle:** `/admin` exposes a minimal header toggle (**Enable Alerts** / **Alerts On** / **Alerts Blocked**) handling `default`, `granted`, `denied`, and unsupported browser states gracefully.
+- **Stale / Closed Sessions:** Presence expires automatically after `90s` without a heartbeat, clears immediately via `navigator.sendBeacon` on `pagehide`, and clears best-effort on **Sign Out** (alongside the device's `pushEndpoint`).
+- **Expired Push Endpoints:** Push service `404` / `410 Gone` responses automatically prune the stale subscription row.
+- **Multi-Tab / Multi-Device:** Per-tab `client_id` prevents closing one tab from marking a staff member offline, while per-device `endpoint` deduplication prevents duplicate pushes across multiple open tabs on the same browser.
+- **Clicking a Notification:** Focuses an existing `/admin` tab (triggering an immediate queue resync) or opens `/admin`.
 
 ---
 
-## 4. Burst Protection & Anti-Spam (High Scale / Abuse)
+## 4. Burst Protection & Anti-Spam (`20s` Cooldown)
 
-Under normal traffic, individual `WORK_SUBMITTED` notifications are expected. Under high load, sudden traffic spikes, or malicious/automated submission bursts:
+Under high load, traffic spikes, or automated submission bursts:
 - **No Unbounded Spam:** The system must **not** fire $N$ separate browser notifications to every online `Admin` and `Owner` for $N$ rapid requests.
-- **Coalescing / Throttling:** Rapidly arriving `WORK_SUBMITTED` events within a short window must be throttled, debounced, or coalesced into a summary/batch notification (e.g., *"5 new work requests in queue"*), while ensuring at least one timely alert is delivered at the start of a burst and no new work goes silently unannounced after the burst settles.
-- **Per-Target / Global Rate Bounds:** Notification fan-out must enforce rate bounds so neither staff devices nor backend/push channels are overwhelmed.
+- **Atomic Leading + Trailing Coalescing:** Backed by Postgres row-locking RPCs (`claim_staff_notification_dispatch` & `flush_staff_notification_dispatch`) on `staff_notification_state` with a **`20s` cooldown**:
+  - **Leading edge:** The first `WORK_SUBMITTED` after a quiet period dispatches immediately (`"New Work Request"` with token + service name).
+  - **Within `20s` cooldown:** Subsequent arrivals increment `pending_count` without firing individual pushes; the first suppressed arrival waits the remaining cooldown and flushes a single summary push (`"<N> New Work Requests"`).
+- **OS Notification Collapsing:** Service Worker notifications use `tag: "work-submitted"` with `renotify: true` so OS notification centers replace/update the alert cleanly instead of stacking duplicates.
 
 ---
 
 ## 5. Live Work Queue Sync (No Manual Refresh)
 
-- **Automatic Pulling / Syncing:** The `/admin` work queue must **never** require manual page refresh to surface new `PENDING` requests.
-- **Real-Time State Propagation:** Newly submitted `PENDING` requests, assignment changes, and status transitions (`IN_PROGRESS`, `COMPLETED`, `CANCELED`) must automatically propagate to all open `/admin` terminals.
-- **Reconnect / Tab-Wake Recovery:** If a client loses connectivity or wakes from background sleep, it must resynchronize missed queue updates automatically.
+- **Automatic Background Polling (`15s`):** `QueueTab` polls `/api/admin/requests` every `15s` silently (no skeleton flicker), keeping committed search/date filters isolated from draft form inputs and guarding against stale responses with `AbortController` + monotonic sequence numbers.
+- **Failure & Auth Handling:** Transient errors preserve existing rows and display `Sync paused · retrying…` with exponential backoff up to `60s`; `401` responses halt polling.
+- **Reconnect / Tab-Wake Recovery:** Polling pauses while the tab is `hidden` and immediately triggers a silent resync on `visibilitychange` (`visible`) and `window` `online` events.
 
 ---
 
@@ -70,9 +74,7 @@ Under normal traffic, individual `WORK_SUBMITTED` notifications are expected. Un
 
 Because multiple `Admin` accounts and the `Owner` receive notifications and view the same live queue:
 
-1. **Claim / Self-Assign:** A staff member must be able to mark a request as claimed/assigned to themselves (e.g., *"I'm doing this"*)—and optionally reassign/release it.
-2. **Immediate Queue Visibility:** The assigned staff member's identity must be visible to all other `Admin` and `Owner` users in the live queue so no two staff members process the same token simultaneously.
-3. **Concurrency / Race Condition Safety:** If two staff members attempt to claim the same unclaimed request concurrently, the backend must enforce atomic first-writer-wins semantics and reject/notify the second caller with the current assignee rather than silently overwriting.
-4. **Release / Reassignment Edge Cases:**
-   - Staff must be able to unclaim/release a request back to the unassigned pool or reassign it to another staff member if they cannot complete it.
-   - Assignment state should integrate cleanly with job status (`PENDING` -> `IN_PROGRESS` -> `COMPLETED` / `CANCELED`).
+1. **Claim / Self-Assign:** Staff can claim an unassigned request, and the `Owner` can assign/reassign requests to specific staff members.
+2. **Immediate Queue Visibility:** Assignee badges are visible in the live queue across all terminals so no two staff members duplicate work on the same token.
+3. **Concurrency / Race Condition Safety:** Atomic conditional updates enforce first-writer-wins semantics and return `409 Conflict` on concurrent claim races.
+4. **Release / Reassignment:** Staff can release a claimed job back to the unassigned pool (reverting `IN_PROGRESS` -> `PENDING`) or reassign it as needed.

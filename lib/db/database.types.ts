@@ -196,6 +196,27 @@ export type Database = {
         }
         Relationships: []
       }
+      staff_notification_state: {
+        Row: {
+          event_type: string
+          last_dispatched_at: string | null
+          pending_count: number
+          updated_at: string
+        }
+        Insert: {
+          event_type: string
+          last_dispatched_at?: string | null
+          pending_count?: number
+          updated_at?: string
+        }
+        Update: {
+          event_type?: string
+          last_dispatched_at?: string | null
+          pending_count?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
       staff_presence: {
         Row: {
           client_id: string
@@ -218,6 +239,47 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "staff_presence_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "staff_users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      staff_push_subscriptions: {
+        Row: {
+          auth: string
+          created_at: string
+          endpoint: string
+          id: string
+          p256dh: string
+          staff_id: string
+          updated_at: string
+          user_agent: string | null
+        }
+        Insert: {
+          auth: string
+          created_at?: string
+          endpoint: string
+          id?: string
+          p256dh: string
+          staff_id: string
+          updated_at?: string
+          user_agent?: string | null
+        }
+        Update: {
+          auth?: string
+          created_at?: string
+          endpoint?: string
+          id?: string
+          p256dh?: string
+          staff_id?: string
+          updated_at?: string
+          user_agent?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "staff_push_subscriptions_staff_id_fkey"
             columns: ["staff_id"]
             isOneToOne: false
             referencedRelation: "staff_users"
@@ -368,7 +430,18 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      claim_staff_notification_dispatch: {
+        Args: { p_cooldown_seconds: number; p_event_type: string }
+        Returns: {
+          batch_count: number
+          retry_after_ms: number
+          should_dispatch: boolean
+        }[]
+      }
+      flush_staff_notification_dispatch: {
+        Args: { p_cooldown_seconds: number; p_event_type: string }
+        Returns: number
+      }
     }
     Enums: {
       [_ in never]: never

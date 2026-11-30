@@ -8,6 +8,7 @@ import {
   getWorkloadPeriodStartIso,
   type WorkloadPeriod,
 } from "@/lib/domain/work-aging";
+import { STAFF_ONLINE_TTL_MS } from "@/lib/presence/constants";
 import { BadRequestError, handleAdminRouteError } from "../../_utils";
 
 const WorkloadPeriodSchema = z.enum(WORKLOAD_PERIODS);
@@ -38,25 +39,33 @@ export async function GET(request: Request): Promise<NextResponse> {
     const nowMs = Date.now();
     const periodStartIso = getWorkloadPeriodStartIso(period, nowMs);
     const staleCutoffMs = Date.parse(getAgingCutoffIso("STALE", nowMs));
+    const presenceCutoffIso = new Date(
+      nowMs - STAFF_ONLINE_TTL_MS
+    ).toISOString();
 
     const supabase = getSupabaseAdmin();
-    const [staffResult, activeResult, completedResult] = await Promise.all([
-      supabase
-        .from("staff_users")
-        .select("id, username, role, is_active")
-        .eq("is_active", true)
-        .order("username", { ascending: true }),
-      supabase
-        .from("work_requests")
-        .select("assigned_staff_id, status, updated_at")
-        .in("status", ["PENDING", "IN_PROGRESS"]),
-      supabase
-        .from("work_requests")
-        .select("assigned_staff_id, terminal_at")
-        .eq("status", "COMPLETED")
-        .not("assigned_staff_id", "is", null)
-        .gte("terminal_at", periodStartIso),
-    ]);
+    const [staffResult, activeResult, completedResult, presenceResult] =
+      await Promise.all([
+        supabase
+          .from("staff_users")
+          .select("id, username, role, is_active")
+          .eq("is_active", true)
+          .order("username", { ascending: true }),
+        supabase
+          .from("work_requests")
+          .select("assigned_staff_id, status, updated_at")
+          .in("status", ["PENDING", "IN_PROGRESS"]),
+        supabase
+          .from("work_requests")
+          .select("assigned_staff_id, terminal_at")
+          .eq("status", "COMPLETED")
+          .not("assigned_staff_id", "is", null)
+          .gte("terminal_at", periodStartIso),
+        supabase
+          .from("staff_presence")
+          .select("staff_id, last_seen_at")
+          .gte("last_seen_at", presenceCutoffIso),
+      ]);
 
     if (staffResult.error) {
       throw new Error(
@@ -72,6 +81,27 @@ export async function GET(request: Request): Promise<NextResponse> {
       throw new Error(
         `Failed to fetch completed counts: ${completedResult.error.message}`
       );
+    }
+    if (presenceResult.error) {
+      throw new Error(
+        `Failed to fetch staff presence: ${presenceResult.error.message}`
+      );
+    }
+
+    const presenceByStaff = new Map<
+      string,
+      { lastSeenAt: string; lastSeenMs: number }
+    >();
+    for (const row of presenceResult.data ?? []) {
+      const seenMs = Date.parse(row.last_seen_at);
+      const safeSeenMs = Number.isFinite(seenMs) ? seenMs : 0;
+      const existingPresence = presenceByStaff.get(row.staff_id);
+      if (!existingPresence || safeSeenMs > existingPresence.lastSeenMs) {
+        presenceByStaff.set(row.staff_id, {
+          lastSeenAt: row.last_seen_at,
+          lastSeenMs: safeSeenMs,
+        });
+      }
     }
 
     const activeStaff = staffResult.data ?? [];
@@ -145,24 +175,38 @@ export async function GET(request: Request): Promise<NextResponse> {
     const workload = Array.from(byStaff.values())
       .map((entry) => {
         const activeCount = entry.pendingCount + entry.inProgressCount;
+        const presence = presenceByStaff.get(entry.staffId);
         return {
           ...entry,
           activeCount,
           loadState: (activeCount === 0 ? "idle" : "busy") as "idle" | "busy",
+          isOnline: Boolean(presence),
+          lastSeenAt: presence?.lastSeenAt ?? null,
         };
       })
-      .sort(
-        (a, b) =>
+      .sort((a, b) => {
+        if (a.isOnline !== b.isOnline) {
+          return a.isOnline ? -1 : 1;
+        }
+        return (
           a.activeCount - b.activeCount || a.username.localeCompare(b.username)
-      );
+        );
+      });
 
     let idleStaffCount = 0;
     let busyStaffCount = 0;
+    let onlineStaffCount = 0;
+    let offlineStaffCount = 0;
     for (const item of workload) {
       if (item.loadState === "idle") {
         idleStaffCount += 1;
       } else {
         busyStaffCount += 1;
+      }
+      if (item.isOnline) {
+        onlineStaffCount += 1;
+      } else {
+        offlineStaffCount += 1;
       }
     }
 
@@ -175,6 +219,8 @@ export async function GET(request: Request): Promise<NextResponse> {
           totalStaleActive,
           idleStaffCount,
           busyStaffCount,
+          onlineStaffCount,
+          offlineStaffCount,
         },
         workload,
       },

@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  BellIcon,
+  BellOffIcon,
   InboxIcon,
   LayersIcon,
   LogOutIcon,
@@ -39,6 +41,7 @@ import { QueueTab } from "./queue-tab";
 import { ServicesTab } from "./services-tab";
 import { ShopTab } from "./shop-tab";
 import { StaffTab } from "./staff-tab";
+import { useStaffNotifications } from "./use-staff-notifications";
 import { useStaffPresence } from "./use-staff-presence";
 
 const GEO_VERIFY_INTERVAL_MS = 2 * 60 * 1000;
@@ -75,6 +78,7 @@ async function requestShopSettings(): Promise<{
 export function AdminTerminal({ staff }: AdminTerminalProps) {
   const router = useRouter();
   const { clientId } = useStaffPresence();
+  const notifications = useStaffNotifications();
   const [activeTab, setActiveTab] = useState("queue");
   const [queueAssigneeJump, setQueueAssigneeJump] = useState<{
     staffId: string;
@@ -219,10 +223,17 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
   async function handleSignOut() {
     setSigningOut(true);
     try {
+      const logoutPayload: Record<string, string> = {};
+      if (clientId) {
+        logoutPayload.clientId = clientId;
+      }
+      if (notifications.endpoint) {
+        logoutPayload.pushEndpoint = notifications.endpoint;
+      }
       await fetch("/api/admin/logout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(clientId ? { clientId } : {}),
+        body: JSON.stringify(logoutPayload),
       });
       router.push("/admin/login");
       router.refresh();
@@ -271,6 +282,86 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
               }}
             >
               Return to Sign In
+            </Button>
+          </CardFooter>
+        </Card>
+      </main>
+    );
+  }
+
+  if (
+    notifications.initialized &&
+    notifications.supported &&
+    !notifications.subscribed
+  ) {
+    const isDenied = notifications.permission === "denied";
+    return (
+      <main className="flex min-h-screen items-center justify-center px-4 py-12">
+        <Card className="w-full max-w-md">
+          <CardHeader className="border-b pb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                {isDenied ? (
+                  <BellOffIcon className="size-4" aria-hidden="true" />
+                ) : (
+                  <BellIcon className="size-4" aria-hidden="true" />
+                )}
+              </div>
+              <div>
+                <CardTitle className="text-balance">
+                  <h1>
+                    {isDenied
+                      ? "Browser Alerts Blocked"
+                      : "Enable Browser Alerts"}
+                  </h1>
+                </CardTitle>
+                <CardDescription>
+                  Notifications are required for{" "}
+                  <span translate="no">onlineCyber</span> staff
+                </CardDescription>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent className="pt-4">
+            <p className="text-sm text-muted-foreground">
+              {isDenied
+                ? "Notifications are currently blocked for this site. Allow notifications in your browser settings, then reload this page to access the terminal."
+                : "Allow browser notifications so new customer work requests alert you immediately, even when you are on another tab or app."}
+            </p>
+          </CardContent>
+          <CardFooter className="flex flex-col gap-2">
+            {isDenied ? (
+              <Button
+                type="button"
+                className="w-full"
+                onClick={() => window.location.reload()}
+              >
+                Reload Page
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                className="w-full"
+                disabled={notifications.busy}
+                onClick={() => void notifications.enable()}
+              >
+                {notifications.busy ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <BellIcon data-icon="inline-start" aria-hidden="true" />
+                )}
+                Enable Alerts to Continue
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="w-full"
+              disabled={signingOut}
+              onClick={() => void handleSignOut()}
+            >
+              Sign Out
             </Button>
           </CardFooter>
         </Card>
@@ -332,6 +423,43 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
               </label>
             ) : shopLoading ? (
               <Skeleton className="h-8 w-36 rounded-lg" />
+            ) : null}
+
+            {notifications.supported ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={notifications.busy || notifications.permission === "denied"}
+                title={
+                  notifications.permission === "denied"
+                    ? "Notifications are blocked in browser settings"
+                    : notifications.subscribed
+                      ? "Mute browser alerts on this device"
+                      : "Enable browser alerts for new work"
+                }
+                onClick={() =>
+                  void (notifications.subscribed
+                    ? notifications.disable()
+                    : notifications.enable())
+                }
+              >
+                {notifications.permission === "denied" ? (
+                  <>
+                    <BellOffIcon data-icon="inline-start" aria-hidden="true" />
+                    Alerts Blocked
+                  </>
+                ) : notifications.subscribed ? (
+                  <>
+                    <BellIcon data-icon="inline-start" aria-hidden="true" />
+                    Alerts On
+                  </>
+                ) : (
+                  <>
+                    <BellIcon data-icon="inline-start" aria-hidden="true" />
+                    Enable Alerts
+                  </>
+                )}
+              </Button>
             ) : null}
 
             <Button

@@ -15,6 +15,7 @@ import {
   type FieldErrors,
 } from "@/lib/domain/validation";
 import { logger } from "@/lib/logger";
+import { dispatchStaffEventInBackground } from "@/lib/notifications/staff-events";
 import {
   buildObjectStorageKey,
   buildRequestStoragePrefix,
@@ -195,6 +196,13 @@ export async function POST(request: NextRequest) {
             "Failed to generate a unique work token after maximum retries."
           );
         }
+
+        dispatchStaffEventInBackground({
+          type: "WORK_SUBMITTED",
+          requestId,
+          token: issuedToken,
+          serviceName: service.name,
+        });
 
         return NextResponse.json(
           {

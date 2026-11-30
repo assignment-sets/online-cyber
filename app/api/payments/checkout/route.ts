@@ -5,6 +5,10 @@ import { getSupabaseAdmin } from "@/lib/db/supabase-admin";
 import { generateWorkToken } from "@/lib/domain/tokens";
 import type { FieldErrors } from "@/lib/domain/validation";
 import { logger } from "@/lib/logger";
+import {
+  dispatchStaffEventInBackground,
+  getServiceNameFromSnapshot,
+} from "@/lib/notifications/staff-events";
 import { getPaymentProvider } from "@/lib/payments";
 
 const MAX_TOKEN_UPDATE_ATTEMPTS = 5;
@@ -73,7 +77,7 @@ export async function POST(request: NextRequest) {
     const { data: workRequest, error: fetchError } = await supabase
       .from("work_requests")
       .select(
-        "id, token, status, total_amount_paise, advance_required_paise, amount_paid_paise, files_purged_at"
+        "id, token, status, service_snapshot, total_amount_paise, advance_required_paise, amount_paid_paise, files_purged_at"
       )
       .eq("id", requestId)
       .maybeSingle();
@@ -200,6 +204,13 @@ export async function POST(request: NextRequest) {
         0,
         workRequest.total_amount_paise - updatedAmountPaidPaise
       );
+
+      dispatchStaffEventInBackground({
+        type: "WORK_SUBMITTED",
+        requestId,
+        token: issuedToken,
+        serviceName: getServiceNameFromSnapshot(workRequest.service_snapshot),
+      });
 
       return NextResponse.json(
         {

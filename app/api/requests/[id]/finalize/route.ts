@@ -9,6 +9,10 @@ import {
 import { generateWorkToken } from "@/lib/domain/tokens";
 import type { FieldErrors } from "@/lib/domain/validation";
 import { logger } from "@/lib/logger";
+import {
+  dispatchStaffEventInBackground,
+  getServiceNameFromSnapshot,
+} from "@/lib/notifications/staff-events";
 
 const MAX_TOKEN_UPDATE_ATTEMPTS = 5;
 
@@ -237,6 +241,13 @@ export async function POST(
           "Failed to generate a unique work token after maximum retries."
         );
       }
+
+      dispatchStaffEventInBackground({
+        type: "WORK_SUBMITTED",
+        requestId,
+        token: issuedToken,
+        serviceName: getServiceNameFromSnapshot(workRequest.service_snapshot),
+      });
 
       return NextResponse.json(
         {

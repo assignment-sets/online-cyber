@@ -32,6 +32,7 @@ export interface AssignedStaffSummary {
   username: string;
   role: StaffRole;
   activeCount?: number;
+  isOnline?: boolean;
 }
 
 export interface StaffWorkloadEntry {
@@ -44,6 +45,8 @@ export interface StaffWorkloadEntry {
   staleCount: number;
   completedCount: number;
   loadState: "idle" | "busy";
+  isOnline: boolean;
+  lastSeenAt: string | null;
 }
 
 export interface StaffWorkloadSummary {
@@ -52,6 +55,8 @@ export interface StaffWorkloadSummary {
   totalStaleActive: number;
   idleStaffCount: number;
   busyStaffCount: number;
+  onlineStaffCount: number;
+  offlineStaffCount: number;
 }
 
 export type WorkRequestWithAssignee = WorkRequestRecord & {

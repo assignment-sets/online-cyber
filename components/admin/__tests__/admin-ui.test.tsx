@@ -983,6 +983,8 @@ describe("Admin & Owner Terminal UI", () => {
             totalStaleActive: 1,
             idleStaffCount: 1,
             busyStaffCount: 1,
+            onlineStaffCount: 1,
+            offlineStaffCount: 1,
           },
           workload: [
             {
@@ -995,6 +997,8 @@ describe("Admin & Owner Terminal UI", () => {
               staleCount: 0,
               completedCount: 18,
               loadState: "idle",
+              isOnline: true,
+              lastSeenAt: "2026-11-30T10:00:00.000Z",
             },
             {
               staffId: "admin-1",
@@ -1006,6 +1010,8 @@ describe("Admin & Owner Terminal UI", () => {
               staleCount: 1,
               completedCount: 24,
               loadState: "busy",
+              isOnline: false,
+              lastSeenAt: null,
             },
           ],
         });
@@ -1019,6 +1025,8 @@ describe("Admin & Owner Terminal UI", () => {
             totalStaleActive: 1,
             idleStaffCount: 1,
             busyStaffCount: 1,
+            onlineStaffCount: 1,
+            offlineStaffCount: 1,
           },
           workload: [
             {
@@ -1031,6 +1039,8 @@ describe("Admin & Owner Terminal UI", () => {
               staleCount: 0,
               completedCount: 2,
               loadState: "idle",
+              isOnline: true,
+              lastSeenAt: "2026-11-30T10:00:00.000Z",
             },
             {
               staffId: "admin-1",
@@ -1042,6 +1052,8 @@ describe("Admin & Owner Terminal UI", () => {
               staleCount: 1,
               completedCount: 4,
               loadState: "busy",
+              isOnline: false,
+              lastSeenAt: null,
             },
           ],
         });
@@ -1063,7 +1075,9 @@ describe("Admin & Owner Terminal UI", () => {
     });
 
     expect(screen.getByText("Busy")).toBeInTheDocument();
-    expect(screen.getByText(/1 idle · 1 busy/i)).toBeInTheDocument();
+    expect(screen.getByText("Online")).toBeInTheDocument();
+    expect(screen.getByText("Offline")).toBeInTheDocument();
+    expect(screen.getByText(/1 online · 1 idle · 1 busy/i)).toBeInTheDocument();
     expect(screen.getByText(/1 stale/i)).toBeInTheDocument();
 
     // Switch period to This Month
@@ -1081,5 +1095,136 @@ describe("Admin & Owner Terminal UI", () => {
     // Clicking View on busy staff jumps to queue filtered by that staff member
     await user.click(screen.getByRole("button", { name: "View" }));
     expect(onInspectStaffQueue).toHaveBeenCalledWith("admin-1");
+  });
+
+  it("QueueTab prioritizes online staff ahead of offline staff in owner's Assign to dropdown", async () => {
+    const user = userEvent.setup();
+    const ownerStaff = {
+      staffId: "owner-1",
+      username: "boss",
+      role: "owner" as const,
+    };
+
+    const unassignedReq = {
+      id: "req-assign-1",
+      token: "OC-PRIO1",
+      service_id: "svc-1",
+      service_snapshot: { name: "PAN Print", isCollectibleOnline: false },
+      status: "PENDING",
+      form_data: {},
+      customer_phone: "+91 9876543210",
+      customer_email: null,
+      customer_note: null,
+      total_amount_paise: 5000,
+      advance_required_paise: 0,
+      amount_paid_paise: 0,
+      submitted_while_closed: false,
+      cancellation_reason: null,
+      storage_prefix: "requests/req-assign-1",
+      terminal_at: null,
+      files_expire_at: null,
+      files_purged_at: null,
+      assigned_staff_id: null,
+      assigned_by_staff_id: null,
+      assigned_at: null,
+      assigned_staff: null,
+      created_at: "2026-11-30T10:00:00.000Z",
+      updated_at: "2026-11-30T10:00:00.000Z",
+    };
+
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.startsWith("/api/admin/staff/workload")) {
+        return jsonResponse({
+          period: "today",
+          summary: {
+            totalActiveAssigned: 2,
+            totalUnassignedActive: 1,
+            totalStaleActive: 0,
+            idleStaffCount: 2,
+            busyStaffCount: 1,
+            onlineStaffCount: 2,
+            offlineStaffCount: 1,
+          },
+          workload: [
+            {
+              staffId: "owner-1",
+              username: "boss",
+              role: "owner",
+              pendingCount: 0,
+              inProgressCount: 0,
+              activeCount: 0,
+              staleCount: 0,
+              completedCount: 1,
+              loadState: "idle",
+              isOnline: true,
+              lastSeenAt: "2026-11-30T10:00:00.000Z",
+            },
+            {
+              staffId: "admin-1",
+              username: "alice",
+              role: "admin",
+              pendingCount: 1,
+              inProgressCount: 1,
+              activeCount: 2,
+              staleCount: 0,
+              completedCount: 3,
+              loadState: "busy",
+              isOnline: true,
+              lastSeenAt: "2026-11-30T10:00:00.000Z",
+            },
+            {
+              staffId: "admin-2",
+              username: "bob",
+              role: "admin",
+              pendingCount: 0,
+              inProgressCount: 0,
+              activeCount: 0,
+              staleCount: 0,
+              completedCount: 0,
+              loadState: "idle",
+              isOnline: false,
+              lastSeenAt: null,
+            },
+          ],
+        });
+      }
+      if (url === "/api/admin/requests") {
+        return jsonResponse({ requests: [unassignedReq] });
+      }
+      if (url === "/api/admin/requests/req-assign-1") {
+        return jsonResponse({
+          request: unassignedReq,
+          inputFiles: [],
+          outputFiles: [],
+          payments: [],
+        });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<QueueTab currentStaff={ownerStaff} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("OC-PRIO1")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Inspect" }));
+    await waitFor(() => {
+      expect(
+        screen.getByLabelText("Assign request to staff")
+      ).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByLabelText("Assign request to staff"));
+    const options = await screen.findAllByRole("option");
+    const optionTexts = options.map((opt) => opt.textContent?.trim() ?? "");
+
+    expect(optionTexts).toEqual([
+      "boss (You) · Online · 0 active",
+      "alice · Online · 2 active",
+      "bob · Offline · 0 active",
+    ]);
   });
 });

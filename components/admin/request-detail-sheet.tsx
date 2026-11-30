@@ -474,27 +474,40 @@ export function RequestDetailSheet({
     !hasStaffContext || !isAssigned || isAssignedToMe || isOwner;
   const assignTargets = [...assignableStaff]
     .filter((member) => member.id !== workRequest?.assigned_staff_id)
-    .sort(
-      (a, b) =>
+    .sort((a, b) => {
+      const aOnline = a.isOnline === true ? 0 : 1;
+      const bOnline = b.isOnline === true ? 0 : 1;
+      if (aOnline !== bOnline) {
+        return aOnline - bOnline;
+      }
+      return (
         (a.activeCount ?? 0) - (b.activeCount ?? 0) ||
         a.username.localeCompare(b.username)
-    )
+      );
+    })
     .map((member) => {
       const baseName =
         member.id === currentStaff?.staffId
           ? `${member.username} (You)`
           : member.username;
-      const label =
-        member.activeCount !== undefined
-          ? member.id === currentStaff?.staffId
-            ? `${member.username} (You · ${member.activeCount} active)`
-            : `${member.username} (${member.activeCount} active)`
-          : baseName;
+      const details: string[] = [];
+      if (member.isOnline !== undefined) {
+        details.push(member.isOnline ? "Online" : "Offline");
+      }
+      if (member.activeCount !== undefined) {
+        details.push(`${member.activeCount} active`);
+      }
       return {
         value: member.id,
-        label,
+        label:
+          details.length > 0 ? `${baseName} · ${details.join(" · ")}` : baseName,
       };
     });
+  const currentAssigneeMeta = workRequest?.assigned_staff_id
+    ? assignableStaff.find(
+        (member) => member.id === workRequest.assigned_staff_id
+      )
+    : undefined;
   const activeAgeTier =
     canWorkOnRequest && workRequest
       ? getWorkAgeTier(workRequest.updated_at)
@@ -657,6 +670,13 @@ export function RequestDetailSheet({
                               Unassigned
                             </span>
                           )}
+                          {isAssigned &&
+                          canWorkOnRequest &&
+                          currentAssigneeMeta?.isOnline === false ? (
+                            <span className="text-xs text-muted-foreground">
+                              Offline
+                            </span>
+                          ) : null}
                           {activeAgeTier && activeAgeLabel && workRequest ? (
                             <span
                               title={`Last activity: ${formatDateTime(workRequest.updated_at)}`}

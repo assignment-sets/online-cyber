@@ -2028,6 +2028,13 @@ describe("Work Queue, Lost-Token Search & Fulfillment Workflows", () => {
         ],
         error: null,
       },
+      {
+        data: [
+          { staff_id: ownerId, last_seen_at: "2026-11-30T11:59:30.000Z" },
+          { staff_id: adminId, last_seen_at: "2026-11-30T11:59:45.000Z" },
+        ],
+        error: null,
+      },
     ]);
     mockGetSupabaseAdmin.mockReturnValue(workloadDb.client);
 
@@ -2043,20 +2050,11 @@ describe("Work Queue, Lost-Token Search & Fulfillment Workflows", () => {
       totalStaleActive: 2,
       idleStaffCount: 1,
       busyStaffCount: 2,
+      onlineStaffCount: 2,
+      offlineStaffCount: 1,
     });
-    // Sorted least-busy-first: bob (0), boss (1), alice (2)
+    // Sorted online-first, then least-busy-first: boss (online, 1), alice (online, 2), bob (offline, 0)
     expect(workloadBody.workload).toEqual([
-      {
-        staffId: admin2Id,
-        username: "bob",
-        role: "admin",
-        pendingCount: 0,
-        inProgressCount: 0,
-        activeCount: 0,
-        staleCount: 0,
-        completedCount: 2,
-        loadState: "idle",
-      },
       {
         staffId: ownerId,
         username: "boss",
@@ -2067,6 +2065,8 @@ describe("Work Queue, Lost-Token Search & Fulfillment Workflows", () => {
         staleCount: 0,
         completedCount: 1,
         loadState: "busy",
+        isOnline: true,
+        lastSeenAt: "2026-11-30T11:59:30.000Z",
       },
       {
         staffId: adminId,
@@ -2078,6 +2078,21 @@ describe("Work Queue, Lost-Token Search & Fulfillment Workflows", () => {
         staleCount: 1,
         completedCount: 0,
         loadState: "busy",
+        isOnline: true,
+        lastSeenAt: "2026-11-30T11:59:45.000Z",
+      },
+      {
+        staffId: admin2Id,
+        username: "bob",
+        role: "admin",
+        pendingCount: 0,
+        inProgressCount: 0,
+        activeCount: 0,
+        staleCount: 0,
+        completedCount: 2,
+        loadState: "idle",
+        isOnline: false,
+        lastSeenAt: null,
       },
     ]);
 

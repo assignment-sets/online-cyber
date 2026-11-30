@@ -133,6 +133,7 @@ async function fetchAssignableStaffMembers(): Promise<
           username: entry.username,
           role: entry.role,
           activeCount: entry.activeCount,
+          isOnline: entry.isOnline,
         }));
       }
     }
@@ -523,6 +524,11 @@ export function QueueTab({
     }
   }
 
+  function handleInspectRequest(id: string) {
+    setSelectedRequestId(id);
+    void refreshAssignableStaff();
+  }
+
   const effectiveAssignableStaff =
     currentStaff?.role === "owner" ? assignableStaff : [];
 
@@ -809,7 +815,7 @@ export function QueueTab({
                             size="sm"
                             translate="no"
                             className="h-auto p-0 font-mono"
-                            onClick={() => setSelectedRequestId(req.id)}
+                            onClick={() => handleInspectRequest(req.id)}
                           >
                             {req.token}
                           </Button>
@@ -936,7 +942,7 @@ export function QueueTab({
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => setSelectedRequestId(req.id)}
+                          onClick={() => handleInspectRequest(req.id)}
                         >
                           Inspect
                           <ChevronRightIcon

@@ -304,6 +304,7 @@ export function StaffTab({
                 Live assignment load across owner and admins for manual balancing.
                 {workloadSummary ? (
                   <span className="ml-2 font-medium text-foreground tabular-nums">
+                    {workloadSummary.onlineStaffCount} online ·{" "}
                     {workloadSummary.idleStaffCount} idle ·{" "}
                     {workloadSummary.busyStaffCount} busy
                     {workloadSummary.totalUnassignedActive > 0
@@ -405,13 +406,39 @@ export function StaffTab({
                   return (
                     <TableRow key={entry.staffId}>
                       <TableCell>
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium">{entry.username}</span>
-                          {isSelf ? (
-                            <span className="text-xs text-muted-foreground">
-                              (you)
+                        <div className="flex flex-col gap-0.5">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium">
+                              {entry.username}
                             </span>
-                          ) : null}
+                            {isSelf ? (
+                              <span className="text-xs text-muted-foreground">
+                                (you)
+                              </span>
+                            ) : null}
+                          </div>
+                          <span
+                            title={
+                              entry.lastSeenAt
+                                ? `Last active: ${formatDateTime(entry.lastSeenAt)}`
+                                : undefined
+                            }
+                            className={
+                              entry.isOnline
+                                ? "inline-flex items-center gap-1 text-xs text-success"
+                                : "inline-flex items-center gap-1 text-xs text-muted-foreground"
+                            }
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={
+                                entry.isOnline
+                                  ? "size-1.5 shrink-0 rounded-full bg-success"
+                                  : "size-1.5 shrink-0 rounded-full bg-muted-foreground/40"
+                              }
+                            />
+                            {entry.isOnline ? "Online" : "Offline"}
+                          </span>
                         </div>
                       </TableCell>
                       <TableCell>
