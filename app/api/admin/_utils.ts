@@ -9,6 +9,9 @@ import { logger } from "@/lib/logger";
 
 export type FieldErrors = Record<string, string[]>;
 
+export const WORK_REQUEST_WITH_ASSIGNEE_SELECT =
+  "*, assigned_staff:staff_users!work_requests_assigned_staff_id_fkey(id, username, role)";
+
 export interface IdRouteContext {
   params: Promise<{ id: string }>;
 }

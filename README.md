@@ -33,6 +33,11 @@ A lightweight, mobile-first web portal for submitting cyber café, document, and
    npm run dev
    ```
 
+## Admin Geofencing & Hardware Notes
+
+> [!WARNING]
+> **GPS or Wi-Fi hardware required for `/admin` geofencing:** When `SHOP_GEO_ENABLED=true`, admin portal access relies on the browser's Geolocation API (`navigator.geolocation`). Devices with a GPS or Wi-Fi chip (laptops, phones, or desktops with a Wi-Fi adapter) can triangulate within the configured radius. Wired-only desktop machines without GPS or Wi-Fi fall back to ISP/IP-based location, which can be off by several kilometers and cause false geofence blocks.
+
 ## Scripts
 
 | Command | Description |

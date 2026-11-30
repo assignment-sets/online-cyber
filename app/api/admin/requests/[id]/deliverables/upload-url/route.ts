@@ -47,7 +47,7 @@ export async function POST(
   context: IdRouteContext
 ): Promise<NextResponse> {
   try {
-    await requireStaff();
+    const staff = await requireStaff();
 
     const { id } = await context.params;
     const requestId = id.trim();
@@ -62,7 +62,7 @@ export async function POST(
     const supabase = getSupabaseAdmin();
     const { data: workRequest, error: fetchError } = await supabase
       .from("work_requests")
-      .select("id, status, files_purged_at")
+      .select("id, status, files_purged_at, assigned_staff_id")
       .eq("id", requestId)
       .maybeSingle();
 
@@ -97,6 +97,23 @@ export async function POST(
       return NextResponse.json(
         { error: "Cannot upload deliverables after request files have been purged." },
         { status: 400 }
+      );
+    }
+
+    if (!workRequest.assigned_staff_id) {
+      return NextResponse.json(
+        { error: "Assign or claim this request before uploading deliverables." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      workRequest.assigned_staff_id !== staff.staffId &&
+      staff.role !== "owner"
+    ) {
+      return NextResponse.json(
+        { error: "This request is assigned to another staff member." },
+        { status: 403 }
       );
     }
 

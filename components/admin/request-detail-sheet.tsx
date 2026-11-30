@@ -29,6 +29,14 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import {
   Sheet,
@@ -49,14 +57,18 @@ import {
   getPaymentStatusBadge,
   getRequestStatusBadge,
   getSnapshotMeta,
+  type AdminStaffSession,
+  type AssignedStaffSummary,
   type PaymentRecord,
   type RequestFileWithUrl,
-  type WorkRequestRecord,
+  type WorkRequestWithAssignee,
 } from "./admin-types";
+import { formatRelativeAge, getWorkAgeTier } from "@/lib/domain/work-aging";
+import { cn } from "@/lib/utils";
 import { RequestFileList } from "./request-file-list";
 
 interface RequestDetailPayload {
-  request: WorkRequestRecord;
+  request: WorkRequestWithAssignee;
   inputFiles: RequestFileWithUrl[];
   outputFiles: RequestFileWithUrl[];
   payments: PaymentRecord[];
@@ -64,6 +76,8 @@ interface RequestDetailPayload {
 
 interface RequestDetailSheetProps {
   requestId: string | null;
+  currentStaff?: AdminStaffSession;
+  assignableStaff?: AssignedStaffSummary[];
   onOpenChange: (open: boolean) => void;
   onRequestUpdated: () => void;
 }
@@ -114,6 +128,8 @@ async function fetchRequestDetailPayload(id: string): Promise<{
  */
 export function RequestDetailSheet({
   requestId,
+  currentStaff,
+  assignableStaff = [],
   onOpenChange,
   onRequestUpdated,
 }: RequestDetailSheetProps) {
@@ -122,6 +138,7 @@ export function RequestDetailSheet({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [statusPending, setStatusPending] = useState<string | null>(null);
+  const [assignmentPending, setAssignmentPending] = useState(false);
   const [uploadingFiles, setUploadingFiles] = useState(false);
 
   const cancelReasonRef = useRef<HTMLTextAreaElement | null>(null);
@@ -186,7 +203,7 @@ export function RequestDetailSheet({
       );
 
       const payload = (await response.json().catch(() => null)) as
-        | { request?: WorkRequestRecord; error?: string; fieldErrors?: Record<string, string[]> }
+        | { request?: WorkRequestWithAssignee; error?: string; fieldErrors?: Record<string, string[]> }
         | null;
 
       if (!response.ok) {
@@ -331,6 +348,84 @@ export function RequestDetailSheet({
     }
   }
 
+  async function handleAssignment(
+    body:
+      | { action: "claim" }
+      | {
+          action: "assign";
+          assigneeStaffId: string;
+          expectedAssigneeId: string | null;
+        }
+      | {
+          action: "unassign";
+          expectedAssigneeId: string | null;
+        }
+  ) {
+    if (!detail) return;
+    setActionError(null);
+    setAssignmentPending(true);
+    const wasInProgress = detail.request.status === "IN_PROGRESS";
+
+    try {
+      const response = await fetch(
+        `/api/admin/requests/${detail.request.id}/assignment`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      );
+
+      const payload = (await response.json().catch(() => null)) as
+        | { request?: WorkRequestWithAssignee; error?: string; fieldErrors?: Record<string, string[]> }
+        | null;
+
+      if (response.status === 409) {
+        const message = extractApiError(
+          payload,
+          "Assignment changed concurrently. Refreshed latest state."
+        );
+        toast.warning(message);
+        await fetchDetail(detail.request.id);
+        onRequestUpdated();
+        return;
+      }
+
+      if (!response.ok || !payload?.request) {
+        const message = extractApiError(
+          payload,
+          "Failed to update assignment."
+        );
+        setActionError(message);
+        toast.error(message);
+        return;
+      }
+
+      if (body.action === "claim") {
+        toast.success("Request claimed.");
+      } else if (body.action === "unassign") {
+        toast.success(
+          wasInProgress
+            ? "Request released back to Pending."
+            : "Request released."
+        );
+      } else {
+        const targetName =
+          payload.request.assigned_staff?.username ?? "staff member";
+        toast.success(`Assigned to ${targetName}.`);
+      }
+
+      await fetchDetail(detail.request.id);
+      onRequestUpdated();
+    } catch {
+      const message = "Network error while updating assignment.";
+      setActionError(message);
+      toast.error(message);
+    } finally {
+      setAssignmentPending(false);
+    }
+  }
+
   function handleCancelSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = cancellationReason.trim();
@@ -362,6 +457,59 @@ export function RequestDetailSheet({
 
   const canWorkOnRequest =
     workRequest?.status === "PENDING" || workRequest?.status === "IN_PROGRESS";
+  const isOwner = currentStaff?.role === "owner";
+  const currentAssignee = workRequest?.assigned_staff ?? null;
+  const isAssigned = Boolean(workRequest?.assigned_staff_id);
+  const isAssignedToMe = Boolean(
+    workRequest?.assigned_staff_id &&
+      currentStaff?.staffId &&
+      workRequest.assigned_staff_id === currentStaff.staffId
+  );
+  const isAssignedToOther = isAssigned && !isAssignedToMe;
+  // Backwards-compatible fallback: if currentStaff wasn't passed (e.g. isolated render), don't break non-assignment UI.
+  const hasStaffContext = Boolean(currentStaff);
+  const canActOnWork =
+    !hasStaffContext || (isAssigned && (isAssignedToMe || isOwner));
+  const canCancelRequest =
+    !hasStaffContext || !isAssigned || isAssignedToMe || isOwner;
+  const assignTargets = [...assignableStaff]
+    .filter((member) => member.id !== workRequest?.assigned_staff_id)
+    .sort(
+      (a, b) =>
+        (a.activeCount ?? 0) - (b.activeCount ?? 0) ||
+        a.username.localeCompare(b.username)
+    )
+    .map((member) => {
+      const baseName =
+        member.id === currentStaff?.staffId
+          ? `${member.username} (You)`
+          : member.username;
+      const label =
+        member.activeCount !== undefined
+          ? member.id === currentStaff?.staffId
+            ? `${member.username} (You · ${member.activeCount} active)`
+            : `${member.username} (${member.activeCount} active)`
+          : baseName;
+      return {
+        value: member.id,
+        label,
+      };
+    });
+  const activeAgeTier =
+    canWorkOnRequest && workRequest
+      ? getWorkAgeTier(workRequest.updated_at)
+      : null;
+  const activeAgeLabel =
+    canWorkOnRequest && workRequest
+      ? formatRelativeAge(workRequest.updated_at)
+      : null;
+  const assignSelectItems = [
+    {
+      value: "",
+      label: isAssigned ? "Reassign…" : "Assign to…",
+    },
+    ...assignTargets,
+  ];
   const missingOnlineDeliverable =
     Boolean(snapshotMeta?.isCollectibleOnline) &&
     (detail?.outputFiles.length ?? 0) === 0;
@@ -460,6 +608,203 @@ export function RequestDetailSheet({
                   </Alert>
                 ) : null}
 
+                {hasStaffContext && canWorkOnRequest && !isAssigned ? (
+                  <Alert variant="info">
+                    <AlertCircleIcon aria-hidden="true" />
+                    <AlertTitle>Claim or assign required</AlertTitle>
+                    <AlertDescription>
+                      Claim or assign this request before starting work or
+                      uploading deliverables.
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
+
+                {hasStaffContext &&
+                canWorkOnRequest &&
+                isAssignedToOther &&
+                !isOwner ? (
+                  <Alert variant="warning">
+                    <AlertCircleIcon aria-hidden="true" />
+                    <AlertTitle>
+                      Assigned to {currentAssignee?.username ?? "another staff member"}
+                    </AlertTitle>
+                    <AlertDescription>
+                      Only the assigned staff member or owner can process this
+                      request.
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
+
+                {workRequest.status !== "INITIATED" &&
+                workRequest.status !== "DRAFT_AWAITING_ADVANCE" ? (
+                  <section className="flex flex-col gap-2">
+                    <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                      Assignment
+                    </h3>
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-3">
+                      <div className="flex flex-col gap-0.5">
+                        <div className="flex items-center gap-2">
+                          {isAssigned ? (
+                            <Badge
+                              variant={isAssignedToMe ? "info" : "secondary"}
+                            >
+                              {isAssignedToMe
+                                ? `You (${currentAssignee?.username ?? "assigned"})`
+                                : (currentAssignee?.username ?? "Assigned")}
+                            </Badge>
+                          ) : (
+                            <span className="text-sm font-medium text-muted-foreground">
+                              Unassigned
+                            </span>
+                          )}
+                          {activeAgeTier && activeAgeLabel && workRequest ? (
+                            <span
+                              title={`Last activity: ${formatDateTime(workRequest.updated_at)}`}
+                              className={cn(
+                                "inline-flex items-center gap-1 text-xs font-medium tabular-nums",
+                                activeAgeTier === "stale"
+                                  ? "text-destructive"
+                                  : activeAgeTier === "aging"
+                                    ? "text-warning"
+                                    : "text-success"
+                              )}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  "size-1.5 shrink-0 rounded-full",
+                                  activeAgeTier === "stale"
+                                    ? "bg-destructive"
+                                    : activeAgeTier === "aging"
+                                      ? "bg-warning"
+                                      : "bg-success"
+                                )}
+                              />
+                              Idle {activeAgeLabel}
+                            </span>
+                          ) : null}
+                        </div>
+                        {workRequest.assigned_at ? (
+                          <span className="text-xs text-muted-foreground tabular-nums">
+                            Assigned {formatDateTime(workRequest.assigned_at)}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      {canWorkOnRequest && hasStaffContext ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {!isAssigned ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={
+                                assignmentPending || statusPending !== null
+                              }
+                              onClick={() =>
+                                void handleAssignment({ action: "claim" })
+                              }
+                            >
+                              {assignmentPending ? (
+                                <Spinner data-icon="inline-start" />
+                              ) : null}
+                              Claim
+                            </Button>
+                          ) : null}
+
+                          {isAssignedToOther && isOwner && currentStaff ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={
+                                assignmentPending || statusPending !== null
+                              }
+                              onClick={() =>
+                                void handleAssignment({
+                                  action: "assign",
+                                  assigneeStaffId: currentStaff.staffId,
+                                  expectedAssigneeId:
+                                    workRequest.assigned_staff_id,
+                                })
+                              }
+                            >
+                              {assignmentPending ? (
+                                <Spinner data-icon="inline-start" />
+                              ) : null}
+                              Take Over
+                            </Button>
+                          ) : null}
+
+                          {isOwner && assignTargets.length > 0 ? (
+                            <Select
+                              items={assignSelectItems}
+                              value=""
+                              disabled={
+                                assignmentPending || statusPending !== null
+                              }
+                              onValueChange={(value) => {
+                                if (value) {
+                                  void handleAssignment({
+                                    action: "assign",
+                                    assigneeStaffId: value,
+                                    expectedAssigneeId:
+                                      workRequest.assigned_staff_id ?? null,
+                                  });
+                                }
+                              }}
+                            >
+                              <SelectTrigger
+                                aria-label={
+                                  isAssigned
+                                    ? "Reassign request"
+                                    : "Assign request to staff"
+                                }
+                                size="sm"
+                                className="min-w-36"
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent alignItemWithTrigger={false}>
+                                <SelectGroup>
+                                  {assignTargets.map((item) => (
+                                    <SelectItem
+                                      key={item.value}
+                                      value={item.value}
+                                    >
+                                      {item.label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectGroup>
+                              </SelectContent>
+                            </Select>
+                          ) : null}
+
+                          {isAssigned && (isAssignedToMe || isOwner) ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={
+                                assignmentPending || statusPending !== null
+                              }
+                              onClick={() =>
+                                void handleAssignment({
+                                  action: "unassign",
+                                  expectedAssigneeId:
+                                    workRequest.assigned_staff_id,
+                                })
+                              }
+                            >
+                              Release
+                            </Button>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  </section>
+                ) : null}
+
                 <section className="flex flex-col gap-2">
                   <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                     Customer &amp; Timing
@@ -549,7 +894,7 @@ export function RequestDetailSheet({
                       </h3>
                     </div>
 
-                    {canWorkOnRequest ? (
+                    {canWorkOnRequest && canActOnWork ? (
                       <div className="flex flex-col gap-2 rounded-lg border border-dashed bg-card p-3">
                         <Field>
                           <FieldLabel htmlFor="deliverable-upload-input">
@@ -649,7 +994,7 @@ export function RequestDetailSheet({
                   )}
                 </section>
 
-                {canWorkOnRequest && missingOnlineDeliverable ? (
+                {canWorkOnRequest && canActOnWork && missingOnlineDeliverable ? (
                   <Alert variant="warning">
                     <AlertCircleIcon aria-hidden="true" />
                     <AlertTitle>Deliverable required</AlertTitle>
@@ -669,7 +1014,12 @@ export function RequestDetailSheet({
                 {workRequest.status === "PENDING" ? (
                   <Button
                     variant="secondary"
-                    disabled={statusPending !== null || uploadingFiles}
+                    disabled={
+                      !canActOnWork ||
+                      statusPending !== null ||
+                      uploadingFiles ||
+                      assignmentPending
+                    }
                     onClick={() => void handleStatusTransition("IN_PROGRESS")}
                   >
                     {statusPending === "IN_PROGRESS" ? (
@@ -684,8 +1034,10 @@ export function RequestDetailSheet({
                 <Button
                   variant="success"
                   disabled={
+                    !canActOnWork ||
                     statusPending !== null ||
                     uploadingFiles ||
+                    assignmentPending ||
                     missingOnlineDeliverable
                   }
                   onClick={() => void handleStatusTransition("COMPLETED")}
@@ -700,7 +1052,12 @@ export function RequestDetailSheet({
 
                 <Button
                   variant="destructive"
-                  disabled={statusPending !== null || uploadingFiles}
+                  disabled={
+                    !canCancelRequest ||
+                    statusPending !== null ||
+                    uploadingFiles ||
+                    assignmentPending
+                  }
                   onClick={() => {
                     setCancelValidationError(null);
                     setCancelDialogOpen(true);

@@ -1181,6 +1181,9 @@ describe("POST /api/payments/checkout & GET /api/tokens/[token]", () => {
       terminal_at: "2026-11-26T13:00:00.000Z",
       files_expire_at: "2026-12-10T13:00:00.000Z",
       files_purged_at: null,
+      assigned_staff_id: null,
+      assigned_by_staff_id: null,
+      assigned_at: null,
       created_at: "2026-11-26T11:00:00.000Z",
       updated_at: "2026-11-26T13:00:00.000Z",
     });

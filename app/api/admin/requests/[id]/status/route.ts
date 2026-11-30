@@ -6,6 +6,7 @@ import type { TablesUpdate } from "@/lib/db/database.types";
 import { computeFilesExpireAt } from "@/lib/domain/retention";
 import {
   BadRequestError,
+  WORK_REQUEST_WITH_ASSIGNEE_SELECT,
   handleAdminRouteError,
   isPostgresErrorCode,
   parseJsonBody,
@@ -37,7 +38,7 @@ export async function PATCH(
   context: IdRouteContext
 ): Promise<NextResponse> {
   try {
-    await requireStaff();
+    const staff = await requireStaff();
 
     const { id } = await context.params;
     const requestId = id.trim();
@@ -52,7 +53,7 @@ export async function PATCH(
     const supabase = getSupabaseAdmin();
     const { data: existing, error: fetchError } = await supabase
       .from("work_requests")
-      .select("id, status, service_snapshot")
+      .select("id, status, service_snapshot, assigned_staff_id")
       .eq("id", requestId)
       .maybeSingle();
 
@@ -114,6 +115,35 @@ export async function PATCH(
           },
         },
         { status: 400 }
+      );
+    }
+
+    if (
+      (targetStatus === "IN_PROGRESS" || targetStatus === "COMPLETED") &&
+      !existing.assigned_staff_id
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Assign or claim this request before starting or completing work.",
+          fieldErrors: {
+            status: [
+              "Request must be assigned before starting or completing work.",
+            ],
+          },
+        },
+        { status: 400 }
+      );
+    }
+
+    if (
+      existing.assigned_staff_id &&
+      existing.assigned_staff_id !== staff.staffId &&
+      staff.role !== "owner"
+    ) {
+      return NextResponse.json(
+        { error: "This request is assigned to another staff member." },
+        { status: 403 }
       );
     }
 
@@ -185,7 +215,7 @@ export async function PATCH(
       .from("work_requests")
       .update(updates)
       .eq("id", requestId)
-      .select("*")
+      .select(WORK_REQUEST_WITH_ASSIGNEE_SELECT)
       .maybeSingle();
 
     if (updateError) {

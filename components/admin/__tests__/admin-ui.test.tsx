@@ -1,9 +1,10 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminLoginForm } from "../admin-login-form";
 import { AdminTerminal } from "../admin-terminal";
-import { QueueTab } from "../queue-tab";
+import { QUEUE_POLL_INTERVAL_MS, QueueTab } from "../queue-tab";
+import { StaffTab } from "../staff-tab";
 
 const pushMock = vi.fn<(href: string) => void>();
 const refreshMock = vi.fn<() => void>();
@@ -29,6 +30,7 @@ describe("Admin & Owner Terminal UI", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -339,5 +341,745 @@ describe("Admin & Owner Terminal UI", () => {
     expect(
       screen.queryByLabelText("Upload Deliverable(s)")
     ).not.toBeInTheDocument();
+  });
+
+  it("QueueTab silently polls for new PENDING requests without skeleton flicker", async () => {
+    vi.useFakeTimers();
+
+    const makeRequest = (id: string, token: string, serviceName: string) => ({
+      id,
+      token,
+      service_id: "svc-1",
+      service_snapshot: { name: serviceName, isCollectibleOnline: false },
+      status: "PENDING",
+      form_data: {},
+      customer_phone: "+91 9876543210",
+      customer_email: null,
+      customer_note: null,
+      total_amount_paise: 5000,
+      advance_required_paise: 0,
+      amount_paid_paise: 0,
+      submitted_while_closed: false,
+      cancellation_reason: null,
+      storage_prefix: `requests/${id}`,
+      terminal_at: null,
+      files_expire_at: null,
+      files_purged_at: null,
+      created_at: "2026-11-26T10:00:00.000Z",
+      updated_at: "2026-11-26T10:00:00.000Z",
+    });
+
+    const firstReq = makeRequest("req-1", "OC-FIRST1", "Xerox Job");
+    const secondReq = makeRequest("req-2", "OC-NEW222", "PAN Printout");
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ requests: [firstReq] }))
+      .mockResolvedValueOnce(jsonResponse({ requests: [secondReq, firstReq] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<QueueTab />);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText("OC-FIRST1")).toBeInTheDocument();
+    expect(screen.queryByText("OC-NEW222")).not.toBeInTheDocument();
+    expect(screen.getByText(/Updated/i)).toBeInTheDocument();
+
+    // Advance by one poll interval and verify silent update without loading skeleton
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(QUEUE_POLL_INTERVAL_MS);
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("OC-NEW222")).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Loading work queue")
+    ).not.toBeInTheDocument();
+  });
+
+  it("QueueTab isolates draft search inputs from background polling until Filter is submitted", async () => {
+    vi.useFakeTimers();
+
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ requests: [] })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<QueueTab />);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    fireEvent.change(screen.getByLabelText("Token, Phone, or Email"), {
+      target: { value: "OC-DRAFT" },
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(QUEUE_POLL_INTERVAL_MS);
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/admin/requests",
+      expect.objectContaining({ cache: "no-store" })
+    );
+  });
+
+  it("QueueTab preserves rows with a sync warning on transient poll error and recovers with backoff", async () => {
+    vi.useFakeTimers();
+
+    const existingReq = {
+      id: "req-keep-1",
+      token: "OC-KEEP1",
+      service_id: "svc-1",
+      service_snapshot: { name: "Lamination", isCollectibleOnline: false },
+      status: "PENDING",
+      form_data: {},
+      customer_phone: "+91 9876543210",
+      customer_email: null,
+      customer_note: null,
+      total_amount_paise: 3000,
+      advance_required_paise: 0,
+      amount_paid_paise: 0,
+      submitted_while_closed: false,
+      cancellation_reason: null,
+      storage_prefix: "requests/req-keep-1",
+      terminal_at: null,
+      files_expire_at: null,
+      files_purged_at: null,
+      created_at: "2026-11-26T10:00:00.000Z",
+      updated_at: "2026-11-26T10:00:00.000Z",
+    };
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ requests: [existingReq] }))
+      .mockResolvedValueOnce(jsonResponse({ error: "Temporary outage" }, 500))
+      .mockResolvedValueOnce(jsonResponse({ requests: [existingReq] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<QueueTab />);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText("OC-KEEP1")).toBeInTheDocument();
+
+    // First background poll fails silently -> keep rows + show sync warning
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(QUEUE_POLL_INTERVAL_MS);
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("OC-KEEP1")).toBeInTheDocument();
+    expect(screen.getByText("Sync paused · retrying…")).toBeInTheDocument();
+    expect(screen.queryByText("Failed to load queue")).not.toBeInTheDocument();
+
+    // Backoff after 1 failure is 2x interval; should not retry at 1x
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(QUEUE_POLL_INTERVAL_MS);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // At 2x interval, recovery poll succeeds and clears the warning
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(QUEUE_POLL_INTERVAL_MS);
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(
+      screen.queryByText("Sync paused · retrying…")
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(/Updated/i)).toBeInTheDocument();
+  });
+
+  it("QueueTab pauses polling when hidden and resyncs immediately when visible", async () => {
+    vi.useFakeTimers();
+
+    let visibilityState: DocumentVisibilityState = "visible";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(
+      () => visibilityState
+    );
+
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ requests: [] })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<QueueTab />);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Tab goes to background -> timer is cleared and no polls run while hidden
+    visibilityState = "hidden";
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(QUEUE_POLL_INTERVAL_MS * 3);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Tab becomes visible -> immediately triggers a silent resync
+    visibilityState = "visible";
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("QueueTab displays assignee badges, supports inline Claim with 409 handling, and gates RequestDetailSheet actions by role", async () => {
+    const user = userEvent.setup();
+    const adminStaff = {
+      staffId: "staff-admin-1",
+      username: "alice",
+      role: "admin" as const,
+    };
+
+    const unassignedReq = {
+      id: "req-unassigned",
+      token: "OC-UNAS1",
+      service_id: "svc-1",
+      service_snapshot: { name: "PAN Print", isCollectibleOnline: false },
+      status: "PENDING",
+      form_data: {},
+      customer_phone: "+91 9876543210",
+      customer_email: null,
+      customer_note: null,
+      total_amount_paise: 5000,
+      advance_required_paise: 0,
+      amount_paid_paise: 0,
+      submitted_while_closed: false,
+      cancellation_reason: null,
+      storage_prefix: "requests/req-unassigned",
+      terminal_at: null,
+      files_expire_at: null,
+      files_purged_at: null,
+      assigned_staff_id: null,
+      assigned_by_staff_id: null,
+      assigned_at: null,
+      assigned_staff: null,
+      created_at: "2026-11-26T10:00:00.000Z",
+      updated_at: "2026-11-26T10:00:00.000Z",
+    };
+
+    const otherAssignedReq = {
+      ...unassignedReq,
+      id: "req-other",
+      token: "OC-OTHR2",
+      status: "IN_PROGRESS",
+      assigned_staff_id: "staff-admin-2",
+      assigned_by_staff_id: "staff-admin-2",
+      assigned_at: "2026-11-26T10:05:00.000Z",
+      assigned_staff: {
+        id: "staff-admin-2",
+        username: "bob",
+        role: "admin" as const,
+      },
+    };
+
+    let claimed = false;
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/admin/requests") {
+        const list = claimed
+          ? [
+              {
+                ...unassignedReq,
+                assigned_staff_id: adminStaff.staffId,
+                assigned_staff: {
+                  id: adminStaff.staffId,
+                  username: adminStaff.username,
+                  role: "admin",
+                },
+              },
+              otherAssignedReq,
+            ]
+          : [unassignedReq, otherAssignedReq];
+        return jsonResponse({ requests: list });
+      }
+      if (url === "/api/admin/requests?assignee=ME") {
+        return jsonResponse({
+          requests: [
+            {
+              ...unassignedReq,
+              assigned_staff_id: adminStaff.staffId,
+              assigned_staff: {
+                id: adminStaff.staffId,
+                username: adminStaff.username,
+                role: "admin",
+              },
+            },
+          ],
+        });
+      }
+      if (
+        url === "/api/admin/requests/req-unassigned/assignment" &&
+        init?.method === "PATCH"
+      ) {
+        claimed = true;
+        return jsonResponse({
+          request: {
+            ...unassignedReq,
+            assigned_staff_id: adminStaff.staffId,
+            assigned_by_staff_id: adminStaff.staffId,
+            assigned_at: "2026-11-26T10:10:00.000Z",
+            assigned_staff: {
+              id: adminStaff.staffId,
+              username: adminStaff.username,
+              role: "admin",
+            },
+          },
+        });
+      }
+      if (url === "/api/admin/requests/req-unassigned") {
+        return jsonResponse({
+          request: claimed
+            ? {
+                ...unassignedReq,
+                assigned_staff_id: adminStaff.staffId,
+                assigned_staff: {
+                  id: adminStaff.staffId,
+                  username: adminStaff.username,
+                  role: "admin",
+                },
+              }
+            : unassignedReq,
+          inputFiles: [],
+          outputFiles: [],
+          payments: [],
+        });
+      }
+      if (url === "/api/admin/requests/req-other") {
+        return jsonResponse({
+          request: otherAssignedReq,
+          inputFiles: [],
+          outputFiles: [],
+          payments: [],
+        });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<QueueTab currentStaff={adminStaff} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("OC-UNAS1")).toBeInTheDocument();
+    });
+    expect(screen.getByText("bob")).toBeInTheDocument();
+
+    // Open unassigned request in sheet -> Start Work & Mark Completed are disabled
+    const inspectButtons = screen.getAllByRole("button", { name: "Inspect" });
+    await user.click(inspectButtons[0]);
+
+    await waitFor(() => {
+      expect(screen.getByText("Claim or assign required")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Start Work" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Mark Completed" })
+    ).toBeDisabled();
+
+    // Admin claims the task from the sheet -> Start Work becomes enabled & Release appears
+    await user.click(screen.getByRole("button", { name: "Claim" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Release" })).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Start Work" })).toBeEnabled();
+
+    // Close sheet and verify queue shows "You" badge
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => {
+      expect(screen.getByText("You")).toBeInTheDocument();
+    });
+
+    // Open bob's request as admin -> actions disabled, no Release/Take Over buttons
+    const refreshedInspectButtons = screen.getAllByRole("button", {
+      name: "Inspect",
+    });
+    await user.click(refreshedInspectButtons[1]);
+
+    await waitFor(() => {
+      expect(screen.getByText("Assigned to bob")).toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole("button", { name: "Mark Completed" })
+    ).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Release" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Take Over" })
+    ).not.toBeInTheDocument();
+  });
+
+  it("QueueTab allows owner to view Assign/Take Over controls and handles 409 conflict on inline Claim", async () => {
+    const user = userEvent.setup();
+    const ownerStaff = {
+      staffId: "staff-owner-1",
+      username: "boss",
+      role: "owner" as const,
+    };
+
+    const req1 = {
+      id: "req-1",
+      token: "OC-RACE1",
+      service_id: "svc-1",
+      service_snapshot: { name: "Aadhaar Print", isCollectibleOnline: false },
+      status: "PENDING",
+      form_data: {},
+      customer_phone: "+91 9876543210",
+      customer_email: null,
+      customer_note: null,
+      total_amount_paise: 5000,
+      advance_required_paise: 0,
+      amount_paid_paise: 0,
+      submitted_while_closed: false,
+      cancellation_reason: null,
+      storage_prefix: "requests/req-1",
+      terminal_at: null,
+      files_expire_at: null,
+      files_purged_at: null,
+      assigned_staff_id: null,
+      assigned_by_staff_id: null,
+      assigned_at: null,
+      assigned_staff: null,
+      created_at: "2026-11-26T10:00:00.000Z",
+      updated_at: "2026-11-26T10:00:00.000Z",
+    };
+
+    let raceResolved = false;
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/admin/staff") {
+        return jsonResponse({
+          staff: [
+            {
+              id: ownerStaff.staffId,
+              username: "boss",
+              role: "owner",
+              is_active: true,
+              created_at: "2026-11-26T09:00:00.000Z",
+              created_by: null,
+            },
+            {
+              id: "staff-admin-1",
+              username: "alice",
+              role: "admin",
+              is_active: true,
+              created_at: "2026-11-26T09:00:00.000Z",
+              created_by: ownerStaff.staffId,
+            },
+          ],
+        });
+      }
+      if (url === "/api/admin/requests") {
+        return jsonResponse({
+          requests: [
+            raceResolved
+              ? {
+                  ...req1,
+                  assigned_staff_id: "staff-admin-1",
+                  assigned_staff: {
+                    id: "staff-admin-1",
+                    username: "alice",
+                    role: "admin",
+                  },
+                }
+              : req1,
+          ],
+        });
+      }
+      if (
+        url === "/api/admin/requests/req-1/assignment" &&
+        init?.method === "PATCH"
+      ) {
+        raceResolved = true;
+        return jsonResponse(
+          {
+            error: "This request is already assigned to alice.",
+            code: "ALREADY_ASSIGNED",
+            currentAssignee: {
+              id: "staff-admin-1",
+              username: "alice",
+              role: "admin",
+            },
+          },
+          409
+        );
+      }
+      if (url === "/api/admin/requests/req-1") {
+        return jsonResponse({
+          request: {
+            ...req1,
+            assigned_staff_id: "staff-admin-1",
+            assigned_staff: {
+              id: "staff-admin-1",
+              username: "alice",
+              role: "admin",
+            },
+          },
+          inputFiles: [],
+          outputFiles: [],
+          payments: [],
+        });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<QueueTab currentStaff={ownerStaff} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Claim" })).toBeInTheDocument();
+    });
+
+    // Clicking Claim hits 409 Conflict -> silently reloads queue and shows "alice"
+    await user.click(screen.getByRole("button", { name: "Claim" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("alice")).toBeInTheDocument();
+    });
+
+    // Owner opens sheet on alice's request -> sees Take Over, Reassign, and Release
+    await user.click(screen.getByRole("button", { name: "Inspect" }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Take Over" })
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Release" })).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Reassign request")
+    ).toBeInTheDocument();
+  });
+
+  it("QueueTab shows green/yellow/red age indicators on active rows, hides on terminal rows, and supports Idle Time filter", async () => {
+    const user = userEvent.setup();
+    const now = Date.now();
+    const makeRow = (
+      id: string,
+      token: string,
+      status: string,
+      hoursAgo: number
+    ) => ({
+      id,
+      token,
+      service_id: "svc-1",
+      service_snapshot: { name: "Xerox", isCollectibleOnline: false },
+      status,
+      form_data: {},
+      customer_phone: "+91 9876543210",
+      customer_email: null,
+      customer_note: null,
+      total_amount_paise: 5000,
+      advance_required_paise: 0,
+      amount_paid_paise: 0,
+      submitted_while_closed: false,
+      cancellation_reason: null,
+      storage_prefix: `requests/${id}`,
+      terminal_at: null,
+      files_expire_at: null,
+      files_purged_at: null,
+      assigned_staff_id: null,
+      assigned_by_staff_id: null,
+      assigned_at: null,
+      assigned_staff: null,
+      created_at: new Date(now - hoursAgo * 3600_000).toISOString(),
+      updated_at: new Date(now - hoursAgo * 3600_000).toISOString(),
+    });
+
+    const freshReq = makeRow("req-fresh", "OC-FRESH", "PENDING", 1);
+    const agingReq = makeRow("req-aging", "OC-AGING", "IN_PROGRESS", 5);
+    const staleReq = makeRow("req-stale", "OC-STALE", "PENDING", 16);
+    const doneReq = makeRow("req-done", "OC-DONE1", "COMPLETED", 24);
+
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url === "/api/admin/requests?age=STALE") {
+        return jsonResponse({ requests: [staleReq] });
+      }
+      if (url.startsWith("/api/admin/requests")) {
+        return jsonResponse({
+          requests: [freshReq, agingReq, staleReq, doneReq],
+        });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<QueueTab />);
+
+    await waitFor(() => {
+      expect(screen.getByText("OC-FRESH")).toBeInTheDocument();
+    });
+
+    expect(screen.getByText("1h")).toHaveClass("text-success");
+    expect(screen.getByText("5h")).toHaveClass("text-warning");
+    expect(screen.getByText("16h")).toHaveClass("text-destructive");
+    expect(screen.queryByText("1d")).not.toBeInTheDocument();
+
+    // Filter by Idle Time -> Stale (12h+)
+    await user.click(screen.getByLabelText("Idle Time"));
+    await user.click(await screen.findByText("Stale (12h+)"));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/admin/requests?age=STALE",
+        expect.anything()
+      );
+    });
+    expect(screen.queryByText("OC-FRESH")).not.toBeInTheDocument();
+    expect(screen.getByText("OC-STALE")).toBeInTheDocument();
+  });
+
+  it("StaffTab renders Staff Workload dashboard with period filter and jumps to filtered Work Queue on View", async () => {
+    const user = userEvent.setup();
+    const onInspectStaffQueue = vi.fn<(staffId: string) => void>();
+
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url === "/api/admin/staff") {
+        return jsonResponse({
+          staff: [
+            {
+              id: "owner-1",
+              username: "boss",
+              role: "owner",
+              is_active: true,
+              created_at: "2026-11-01T10:00:00.000Z",
+              created_by: null,
+            },
+            {
+              id: "admin-1",
+              username: "alice",
+              role: "admin",
+              is_active: true,
+              created_at: "2026-11-01T10:00:00.000Z",
+              created_by: "owner-1",
+            },
+          ],
+        });
+      }
+      if (url.startsWith("/api/admin/staff/workload?period=month")) {
+        return jsonResponse({
+          period: "month",
+          summary: {
+            totalActiveAssigned: 3,
+            totalUnassignedActive: 1,
+            totalStaleActive: 1,
+            idleStaffCount: 1,
+            busyStaffCount: 1,
+          },
+          workload: [
+            {
+              staffId: "owner-1",
+              username: "boss",
+              role: "owner",
+              pendingCount: 0,
+              inProgressCount: 0,
+              activeCount: 0,
+              staleCount: 0,
+              completedCount: 18,
+              loadState: "idle",
+            },
+            {
+              staffId: "admin-1",
+              username: "alice",
+              role: "admin",
+              pendingCount: 1,
+              inProgressCount: 2,
+              activeCount: 3,
+              staleCount: 1,
+              completedCount: 24,
+              loadState: "busy",
+            },
+          ],
+        });
+      }
+      if (url.startsWith("/api/admin/staff/workload")) {
+        return jsonResponse({
+          period: "today",
+          summary: {
+            totalActiveAssigned: 3,
+            totalUnassignedActive: 1,
+            totalStaleActive: 1,
+            idleStaffCount: 1,
+            busyStaffCount: 1,
+          },
+          workload: [
+            {
+              staffId: "owner-1",
+              username: "boss",
+              role: "owner",
+              pendingCount: 0,
+              inProgressCount: 0,
+              activeCount: 0,
+              staleCount: 0,
+              completedCount: 2,
+              loadState: "idle",
+            },
+            {
+              staffId: "admin-1",
+              username: "alice",
+              role: "admin",
+              pendingCount: 1,
+              inProgressCount: 2,
+              activeCount: 3,
+              staleCount: 1,
+              completedCount: 4,
+              loadState: "busy",
+            },
+          ],
+        });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <StaffTab
+        currentStaffId="owner-1"
+        onInspectStaffQueue={onInspectStaffQueue}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Staff Workload")).toBeInTheDocument();
+      expect(screen.getByText("Idle")).toBeInTheDocument();
+    });
+
+    expect(screen.getByText("Busy")).toBeInTheDocument();
+    expect(screen.getByText(/1 idle · 1 busy/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 stale/i)).toBeInTheDocument();
+
+    // Switch period to This Month
+    await user.click(screen.getByLabelText("Completed count period"));
+    await user.click(await screen.findByText("This Month"));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/admin/staff/workload?period=month",
+        expect.anything()
+      );
+    });
+    expect(screen.getByText("24")).toBeInTheDocument();
+
+    // Clicking View on busy staff jumps to queue filtered by that staff member
+    await user.click(screen.getByRole("button", { name: "View" }));
+    expect(onInspectStaffQueue).toHaveBeenCalledWith("admin-1");
   });
 });

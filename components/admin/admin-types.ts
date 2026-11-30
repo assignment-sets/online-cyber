@@ -6,6 +6,7 @@ import type { BadgeVariant } from "@/components/ui/badge";
 import type { Json, Tables } from "@/lib/db/database.types";
 import type { StaffRole } from "@/lib/auth/token";
 import type { WorkRequestStatus } from "@/lib/domain/retention";
+import type { WorkloadPeriod } from "@/lib/domain/work-aging";
 import {
   formatPaiseToInr,
   type FormFieldDefinition,
@@ -13,7 +14,7 @@ import {
 } from "@/lib/domain/service-schema";
 
 export { formatPaiseToInr };
-export type { WorkRequestStatus };
+export type { WorkRequestStatus, WorkloadPeriod };
 
 export interface AdminStaffSession {
   staffId: string;
@@ -25,6 +26,37 @@ export type ShopSettings = Tables<"shop_settings">;
 export type ServiceRecord = Tables<"services">;
 export type WorkRequestRecord = Tables<"work_requests">;
 export type PaymentRecord = Tables<"payments">;
+
+export interface AssignedStaffSummary {
+  id: string;
+  username: string;
+  role: StaffRole;
+  activeCount?: number;
+}
+
+export interface StaffWorkloadEntry {
+  staffId: string;
+  username: string;
+  role: StaffRole;
+  pendingCount: number;
+  inProgressCount: number;
+  activeCount: number;
+  staleCount: number;
+  completedCount: number;
+  loadState: "idle" | "busy";
+}
+
+export interface StaffWorkloadSummary {
+  totalActiveAssigned: number;
+  totalUnassignedActive: number;
+  totalStaleActive: number;
+  idleStaffCount: number;
+  busyStaffCount: number;
+}
+
+export type WorkRequestWithAssignee = WorkRequestRecord & {
+  assigned_staff?: AssignedStaffSummary | null;
+};
 
 export type RequestFileWithUrl = Tables<"request_files"> & {
   downloadUrl: string | null;

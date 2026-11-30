@@ -44,6 +44,14 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -58,10 +66,51 @@ import {
   extractApiError,
   formatDateTime,
   type StaffAccount,
+  type StaffWorkloadEntry,
+  type StaffWorkloadSummary,
+  type WorkloadPeriod,
 } from "./admin-types";
+
+const WORKLOAD_PERIOD_ITEMS = [
+  { value: "today", label: "Today" },
+  { value: "7d", label: "Last 7 Days" },
+  { value: "month", label: "This Month" },
+  { value: "2m", label: "Last 2 Months" },
+] as const;
 
 interface StaffTabProps {
   currentStaffId: string;
+  onInspectStaffQueue?: (staffId: string) => void;
+}
+
+async function requestStaffWorkload(period: WorkloadPeriod): Promise<{
+  workload?: StaffWorkloadEntry[];
+  summary?: StaffWorkloadSummary;
+  error?: string;
+}> {
+  try {
+    const response = await fetch(`/api/admin/staff/workload?period=${period}`, {
+      cache: "no-store",
+    });
+    const payload = (await response.json().catch(() => null)) as {
+      workload?: StaffWorkloadEntry[];
+      summary?: StaffWorkloadSummary;
+      error?: string;
+    } | null;
+
+    if (!response.ok || !payload?.workload || !payload?.summary) {
+      return {
+        error: extractApiError(payload, "Failed to load staff workload."),
+      };
+    }
+
+    return {
+      workload: payload.workload,
+      summary: payload.summary,
+    };
+  } catch {
+    return { error: "Network error while loading staff workload." };
+  }
 }
 
 async function requestStaffAccounts(): Promise<{
@@ -90,10 +139,20 @@ async function requestStaffAccounts(): Promise<{
 /**
  * Owner-only Staff Management tab to list, create, and remove Admin operator accounts.
  */
-export function StaffTab({ currentStaffId }: StaffTabProps) {
+export function StaffTab({
+  currentStaffId,
+  onInspectStaffQueue,
+}: StaffTabProps) {
   const [accounts, setAccounts] = useState<StaffAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [workloadPeriod, setWorkloadPeriod] = useState<WorkloadPeriod>("today");
+  const [workload, setWorkload] = useState<StaffWorkloadEntry[]>([]);
+  const [workloadSummary, setWorkloadSummary] =
+    useState<StaffWorkloadSummary | null>(null);
+  const [workloadLoading, setWorkloadLoading] = useState(true);
+  const [workloadError, setWorkloadError] = useState<string | null>(null);
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -116,6 +175,21 @@ export function StaffTab({ currentStaffId }: StaffTabProps) {
     setLoading(false);
   }, []);
 
+  const loadWorkload = useCallback(async (period: WorkloadPeriod) => {
+    setWorkloadLoading(true);
+    setWorkloadError(null);
+    const result = await requestStaffWorkload(period);
+    if (result.workload && result.summary) {
+      setWorkload(result.workload);
+      setWorkloadSummary(result.summary);
+    } else {
+      setWorkloadError(result.error ?? "Failed to load staff workload.");
+      setWorkload([]);
+      setWorkloadSummary(null);
+    }
+    setWorkloadLoading(false);
+  }, []);
+
   useEffect(() => {
     let active = true;
     void requestStaffAccounts().then((result) => {
@@ -133,6 +207,26 @@ export function StaffTab({ currentStaffId }: StaffTabProps) {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void requestStaffWorkload(workloadPeriod).then((result) => {
+      if (!active) return;
+      if (result.workload && result.summary) {
+        setWorkload(result.workload);
+        setWorkloadSummary(result.summary);
+        setWorkloadError(null);
+      } else {
+        setWorkloadError(result.error ?? "Failed to load staff workload.");
+        setWorkload([]);
+        setWorkloadSummary(null);
+      }
+      setWorkloadLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [workloadPeriod]);
 
   async function handleCreateAdmin(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -165,7 +259,7 @@ export function StaffTab({ currentStaffId }: StaffTabProps) {
       toast.success(`Admin account "${payload.staff.username}" created.`);
       setUsername("");
       setPassword("");
-      await loadStaff();
+      await Promise.all([loadStaff(), loadWorkload(workloadPeriod)]);
     } catch {
       setCreateError("Network error while creating admin account.");
     } finally {
@@ -191,7 +285,7 @@ export function StaffTab({ currentStaffId }: StaffTabProps) {
 
       toast.success(`Removed admin "${deleteTarget.username}".`);
       setDeleteTarget(null);
-      await loadStaff();
+      await Promise.all([loadStaff(), loadWorkload(workloadPeriod)]);
     } catch {
       toast.error("Network error while deleting admin account.");
     } finally {
@@ -200,7 +294,180 @@ export function StaffTab({ currentStaffId }: StaffTabProps) {
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+    <div className="flex flex-col gap-4">
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-col gap-1">
+              <CardTitle>Staff Workload</CardTitle>
+              <CardDescription>
+                Live assignment load across owner and admins for manual balancing.
+                {workloadSummary ? (
+                  <span className="ml-2 font-medium text-foreground tabular-nums">
+                    {workloadSummary.idleStaffCount} idle ·{" "}
+                    {workloadSummary.busyStaffCount} busy
+                    {workloadSummary.totalUnassignedActive > 0
+                      ? ` · ${workloadSummary.totalUnassignedActive} unassigned`
+                      : ""}
+                    {workloadSummary.totalStaleActive > 0 ? (
+                      <span className="text-destructive">
+                        {" "}
+                        · {workloadSummary.totalStaleActive} stale
+                      </span>
+                    ) : null}
+                  </span>
+                ) : null}
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-2">
+              <Select
+                items={[...WORKLOAD_PERIOD_ITEMS]}
+                value={workloadPeriod}
+                onValueChange={(value) => {
+                  if (value) {
+                    setWorkloadPeriod(value as WorkloadPeriod);
+                  }
+                }}
+              >
+                <SelectTrigger
+                  aria-label="Completed count period"
+                  size="sm"
+                  className="w-36"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  <SelectGroup>
+                    {WORKLOAD_PERIOD_ITEMS.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void loadWorkload(workloadPeriod)}
+                disabled={workloadLoading}
+              >
+                <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
+                Refresh
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {workloadError ? (
+            <Alert variant="destructive">
+              <AlertCircleIcon aria-hidden="true" />
+              <AlertTitle>Unable to load staff workload</AlertTitle>
+              <AlertDescription>{workloadError}</AlertDescription>
+            </Alert>
+          ) : workloadLoading ? (
+            <output
+              aria-live="polite"
+              aria-label="Loading staff workload"
+              className="flex flex-col gap-2"
+            >
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </output>
+          ) : workload.length === 0 ? (
+            <Empty className="border">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <UsersIcon aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>No active staff</EmptyTitle>
+                <EmptyDescription>
+                  Active staff accounts will appear here once created.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Staff</TableHead>
+                  <TableHead>Load</TableHead>
+                  <TableHead className="text-right">Pending</TableHead>
+                  <TableHead className="text-right">In Progress</TableHead>
+                  <TableHead className="text-right">Stale (12h+)</TableHead>
+                  <TableHead className="text-right">Completed</TableHead>
+                  <TableHead className="text-right">Queue</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {workload.map((entry) => {
+                  const isSelf = entry.staffId === currentStaffId;
+                  return (
+                    <TableRow key={entry.staffId}>
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium">{entry.username}</span>
+                          {isSelf ? (
+                            <span className="text-xs text-muted-foreground">
+                              (you)
+                            </span>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={
+                            entry.loadState === "idle" ? "success" : "secondary"
+                          }
+                        >
+                          {entry.loadState === "idle" ? "Idle" : "Busy"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {entry.pendingCount}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {entry.inProgressCount}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {entry.staleCount > 0 ? (
+                          <Badge variant="destructive">
+                            {entry.staleCount}
+                          </Badge>
+                        ) : (
+                          <span className="text-muted-foreground">0</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right font-medium tabular-nums">
+                        {entry.completedCount}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {entry.activeCount > 0 && onInspectStaffQueue ? (
+                          <Button
+                            type="button"
+                            variant="link"
+                            size="sm"
+                            className="h-auto p-0"
+                            onClick={() => onInspectStaffQueue(entry.staffId)}
+                          >
+                            View
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">
+                            —
+                          </span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
       <Card className="lg:col-span-4">
         <CardHeader>
           <CardTitle>Create Admin Account</CardTitle>
@@ -410,6 +677,7 @@ export function StaffTab({ currentStaffId }: StaffTabProps) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      </div>
     </div>
   );
 }

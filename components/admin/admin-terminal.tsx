@@ -39,6 +39,7 @@ import { QueueTab } from "./queue-tab";
 import { ServicesTab } from "./services-tab";
 import { ShopTab } from "./shop-tab";
 import { StaffTab } from "./staff-tab";
+import { useStaffPresence } from "./use-staff-presence";
 
 const GEO_VERIFY_INTERVAL_MS = 2 * 60 * 1000;
 
@@ -73,7 +74,12 @@ async function requestShopSettings(): Promise<{
  */
 export function AdminTerminal({ staff }: AdminTerminalProps) {
   const router = useRouter();
+  const { clientId } = useStaffPresence();
   const [activeTab, setActiveTab] = useState("queue");
+  const [queueAssigneeJump, setQueueAssigneeJump] = useState<{
+    staffId: string;
+    nonce: number;
+  } | null>(null);
 
   const [shop, setShop] = useState<ShopSettings | null>(null);
   const [shopLoading, setShopLoading] = useState(true);
@@ -213,7 +219,11 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
   async function handleSignOut() {
     setSigningOut(true);
     try {
-      await fetch("/api/admin/logout", { method: "POST" });
+      await fetch("/api/admin/logout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(clientId ? { clientId } : {}),
+      });
       router.push("/admin/login");
       router.refresh();
     } catch {
@@ -382,7 +392,11 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
           </TabsList>
 
           <TabsContent value="queue" className="min-w-0">
-            <QueueTab />
+            <QueueTab
+              key={queueAssigneeJump?.nonce ?? 0}
+              currentStaff={staff}
+              initialAssignee={queueAssigneeJump?.staffId}
+            />
           </TabsContent>
 
           <TabsContent value="services" className="min-w-0">
@@ -406,7 +420,13 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
 
           {isOwner ? (
             <TabsContent value="staff" className="min-w-0">
-              <StaffTab currentStaffId={staff.staffId} />
+              <StaffTab
+                currentStaffId={staff.staffId}
+                onInspectStaffQueue={(staffId) => {
+                  setQueueAssigneeJump({ staffId, nonce: Date.now() });
+                  setActiveTab("queue");
+                }}
+              />
             </TabsContent>
           ) : null}
         </Tabs>

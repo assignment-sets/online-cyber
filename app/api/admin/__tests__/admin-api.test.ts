@@ -84,6 +84,7 @@ import { GET as meGet } from "@/app/api/admin/me/route";
 import { GET as paymentsGet } from "@/app/api/admin/payments/route";
 import { GET as requestsGet } from "@/app/api/admin/requests/route";
 import { GET as requestDetailGet } from "@/app/api/admin/requests/[id]/route";
+import { PATCH as requestAssignmentPatch } from "@/app/api/admin/requests/[id]/assignment/route";
 import { PATCH as requestStatusPatch } from "@/app/api/admin/requests/[id]/status/route";
 import { POST as deliverableUploadUrlPost } from "@/app/api/admin/requests/[id]/deliverables/upload-url/route";
 import { POST as deliverableCreatePost } from "@/app/api/admin/requests/[id]/deliverables/route";
@@ -98,6 +99,7 @@ import {
 import { GET as shopGet, PATCH as shopPatch } from "@/app/api/admin/shop/route";
 import { GET as staffGet, POST as staffPost } from "@/app/api/admin/staff/route";
 import { DELETE as staffDelete } from "@/app/api/admin/staff/[id]/route";
+import { GET as staffWorkloadGet } from "@/app/api/admin/staff/workload/route";
 
 const ORIGINAL_ENV = { ...process.env };
 const TEST_SECRET = "test-admin-session-secret-32-chars!!";
@@ -167,6 +169,8 @@ function createSupabaseMock(responses: QueryResponse[]) {
     delete: () => QueryChain;
     eq: (col: string, val: unknown) => QueryChain;
     neq: (col: string, val: unknown) => QueryChain;
+    in: (col: string, vals: unknown[]) => QueryChain;
+    is: (col: string, val: unknown) => QueryChain;
     not: (col: string, operator: string, val: unknown) => QueryChain;
     or: (expr: string) => QueryChain;
     gte: (col: string, val: unknown) => QueryChain;
@@ -225,6 +229,14 @@ function createSupabaseMock(responses: QueryResponse[]) {
       }),
       neq: vi.fn<(col: string, val: unknown) => QueryChain>((col, val) => {
         op.filters.push({ method: "neq", args: [col, val] });
+        return chain;
+      }),
+      in: vi.fn<(col: string, vals: unknown[]) => QueryChain>((col, vals) => {
+        op.filters.push({ method: "in", args: [col, vals] });
+        return chain;
+      }),
+      is: vi.fn<(col: string, val: unknown) => QueryChain>((col, val) => {
+        op.filters.push({ method: "is", args: [col, val] });
         return chain;
       }),
       not: vi.fn<(col: string, operator: string, val: unknown) => QueryChain>(
@@ -943,6 +955,7 @@ describe("Work Queue, Lost-Token Search & Fulfillment Workflows", () => {
         data: {
           id: "req-online",
           status: "IN_PROGRESS",
+          assigned_staff_id: "staff-admin-1",
           service_snapshot: { isCollectibleOnline: true },
         },
         error: null,
@@ -954,6 +967,7 @@ describe("Work Queue, Lost-Token Search & Fulfillment Workflows", () => {
         data: {
           id: "req-online",
           status: "IN_PROGRESS",
+          assigned_staff_id: "staff-admin-1",
           service_snapshot: { isCollectibleOnline: true },
         },
         error: null,
@@ -974,6 +988,7 @@ describe("Work Queue, Lost-Token Search & Fulfillment Workflows", () => {
         data: {
           id: "req-cancel",
           status: "PENDING",
+          assigned_staff_id: null,
           service_snapshot: { isCollectibleOnline: false },
         },
         error: null,
@@ -984,6 +999,7 @@ describe("Work Queue, Lost-Token Search & Fulfillment Workflows", () => {
         data: {
           id: "req-cancel",
           status: "PENDING",
+          assigned_staff_id: null,
           service_snapshot: { isCollectibleOnline: false },
         },
         error: null,
@@ -1209,7 +1225,12 @@ describe("Work Queue, Lost-Token Search & Fulfillment Workflows", () => {
       // 1. upload-url
       staffAuthDbResponse({ id: "staff-admin-1", username: "desk1", role: "admin" }),
       {
-        data: { id: "req-1", status: "IN_PROGRESS", files_purged_at: null },
+        data: {
+          id: "req-1",
+          status: "IN_PROGRESS",
+          files_purged_at: null,
+          assigned_staff_id: "staff-admin-1",
+        },
         error: null,
       },
       // 2. register deliverable (bad prefix rejected after auth)
@@ -1217,7 +1238,12 @@ describe("Work Queue, Lost-Token Search & Fulfillment Workflows", () => {
       // 3. register deliverable (valid)
       staffAuthDbResponse({ id: "staff-admin-1", username: "desk1", role: "admin" }),
       {
-        data: { id: "req-1", status: "IN_PROGRESS", files_purged_at: null },
+        data: {
+          id: "req-1",
+          status: "IN_PROGRESS",
+          files_purged_at: null,
+          assigned_staff_id: "staff-admin-1",
+        },
         error: null,
       },
       {
@@ -1488,5 +1514,582 @@ describe("Work Queue, Lost-Token Search & Fulfillment Workflows", () => {
     );
     expect(verifyFailRes.status).toBe(403);
     expect(activeStore.deleteCalls).toContain(ADMIN_SESSION_COOKIE_NAME);
+  });
+
+  it("supports atomic claim, owner-only assign/reassign, release with IN_PROGRESS->PENDING revert, and 409 conflicts", async () => {
+    const adminId = "11111111-1111-4111-8111-111111111111";
+    const admin2Id = "22222222-2222-4222-8222-222222222222";
+    const ownerId = "33333333-3333-4333-8333-333333333333";
+
+    // 1. Admin self-claims an unassigned PENDING request -> 200
+    setSessionCookie({ staffId: adminId, username: "alice", role: "admin" });
+    const claimDb = createSupabaseMock([
+      staffAuthDbResponse({ id: adminId, username: "alice", role: "admin" }),
+      {
+        data: {
+          id: "req-1",
+          status: "PENDING",
+          assigned_staff_id: adminId,
+          assigned_staff: { id: adminId, username: "alice", role: "admin" },
+        },
+        error: null,
+      },
+    ]);
+    mockGetSupabaseAdmin.mockReturnValue(claimDb.client);
+    const claimRes = await requestAssignmentPatch(
+      makeJsonRequest("http://localhost/api/admin/requests/req-1/assignment", "PATCH", {
+        action: "claim",
+      }),
+      { params: Promise.resolve({ id: "req-1" }) }
+    );
+    expect(claimRes.status).toBe(200);
+    expect(claimDb.operations[1].filters).toContainEqual({
+      method: "is",
+      args: ["assigned_staff_id", null],
+    });
+
+    // 2. Concurrent claim by admin2 when already claimed by alice -> 409 Conflict
+    setSessionCookie({ staffId: admin2Id, username: "bob", role: "admin" });
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: admin2Id, username: "bob", role: "admin" }),
+        { data: null, error: null },
+        {
+          data: {
+            id: "req-1",
+            status: "PENDING",
+            assigned_staff_id: adminId,
+            assigned_staff: { id: adminId, username: "alice", role: "admin" },
+          },
+          error: null,
+        },
+      ]).client
+    );
+    const conflictRes = await requestAssignmentPatch(
+      makeJsonRequest("http://localhost/api/admin/requests/req-1/assignment", "PATCH", {
+        action: "claim",
+      }),
+      { params: Promise.resolve({ id: "req-1" }) }
+    );
+    expect(conflictRes.status).toBe(409);
+    await expect(conflictRes.json()).resolves.toMatchObject({
+      code: "ALREADY_ASSIGNED",
+      currentAssignee: { id: adminId, username: "alice", role: "admin" },
+    });
+
+    // 3. Idempotent re-claim by alice -> 200
+    setSessionCookie({ staffId: adminId, username: "alice", role: "admin" });
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: adminId, username: "alice", role: "admin" }),
+        { data: null, error: null },
+        {
+          data: {
+            id: "req-1",
+            status: "PENDING",
+            assigned_staff_id: adminId,
+            assigned_staff: { id: adminId, username: "alice", role: "admin" },
+          },
+          error: null,
+        },
+      ]).client
+    );
+    const idempotentRes = await requestAssignmentPatch(
+      makeJsonRequest("http://localhost/api/admin/requests/req-1/assignment", "PATCH", {
+        action: "claim",
+      }),
+      { params: Promise.resolve({ id: "req-1" }) }
+    );
+    expect(idempotentRes.status).toBe(200);
+
+    // 4. Admin attempting assign -> 403 Forbidden
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: adminId, username: "alice", role: "admin" }),
+      ]).client
+    );
+    const adminAssignRes = await requestAssignmentPatch(
+      makeJsonRequest("http://localhost/api/admin/requests/req-1/assignment", "PATCH", {
+        action: "assign",
+        assigneeStaffId: admin2Id,
+      }),
+      { params: Promise.resolve({ id: "req-1" }) }
+    );
+    expect(adminAssignRes.status).toBe(403);
+
+    // 5. Owner assigns to inactive staff -> 400
+    setSessionCookie({ staffId: ownerId, username: "boss", role: "owner" });
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: ownerId, username: "boss", role: "owner" }),
+        {
+          data: { id: admin2Id, username: "bob", role: "admin", is_active: false },
+          error: null,
+        },
+      ]).client
+    );
+    const inactiveAssignRes = await requestAssignmentPatch(
+      makeJsonRequest("http://localhost/api/admin/requests/req-1/assignment", "PATCH", {
+        action: "assign",
+        assigneeStaffId: admin2Id,
+      }),
+      { params: Promise.resolve({ id: "req-1" }) }
+    );
+    expect(inactiveAssignRes.status).toBe(400);
+
+    // 6. Owner reassigns to active bob -> 200
+    const ownerAssignDb = createSupabaseMock([
+      staffAuthDbResponse({ id: ownerId, username: "boss", role: "owner" }),
+      {
+        data: { id: admin2Id, username: "bob", role: "admin", is_active: true },
+        error: null,
+      },
+      {
+        data: {
+          id: "req-1",
+          status: "IN_PROGRESS",
+          assigned_staff_id: admin2Id,
+          assigned_staff: { id: admin2Id, username: "bob", role: "admin" },
+        },
+        error: null,
+      },
+    ]);
+    mockGetSupabaseAdmin.mockReturnValue(ownerAssignDb.client);
+    const ownerAssignRes = await requestAssignmentPatch(
+      makeJsonRequest("http://localhost/api/admin/requests/req-1/assignment", "PATCH", {
+        action: "assign",
+        assigneeStaffId: admin2Id,
+        expectedAssigneeId: adminId,
+      }),
+      { params: Promise.resolve({ id: "req-1" }) }
+    );
+    expect(ownerAssignRes.status).toBe(200);
+    expect(ownerAssignDb.operations[2].payload).toMatchObject({
+      assigned_staff_id: admin2Id,
+      assigned_by_staff_id: ownerId,
+    });
+
+    // 7. Admin alice cannot unassign bob's request -> 403
+    setSessionCookie({ staffId: adminId, username: "alice", role: "admin" });
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: adminId, username: "alice", role: "admin" }),
+        { data: null, error: null },
+        {
+          data: {
+            id: "req-1",
+            status: "IN_PROGRESS",
+            assigned_staff_id: admin2Id,
+            assigned_staff: { id: admin2Id, username: "bob", role: "admin" },
+          },
+          error: null,
+        },
+      ]).client
+    );
+    const unassignOtherRes = await requestAssignmentPatch(
+      makeJsonRequest("http://localhost/api/admin/requests/req-1/assignment", "PATCH", {
+        action: "unassign",
+      }),
+      { params: Promise.resolve({ id: "req-1" }) }
+    );
+    expect(unassignOtherRes.status).toBe(403);
+
+    // 8. Bob releases own IN_PROGRESS request -> reverts to PENDING and clears assignee
+    setSessionCookie({ staffId: admin2Id, username: "bob", role: "admin" });
+    const releaseDb = createSupabaseMock([
+      staffAuthDbResponse({ id: admin2Id, username: "bob", role: "admin" }),
+      {
+        data: {
+          id: "req-1",
+          status: "PENDING",
+          assigned_staff_id: null,
+          assigned_staff: null,
+        },
+        error: null,
+      },
+    ]);
+    mockGetSupabaseAdmin.mockReturnValue(releaseDb.client);
+    const releaseRes = await requestAssignmentPatch(
+      makeJsonRequest("http://localhost/api/admin/requests/req-1/assignment", "PATCH", {
+        action: "unassign",
+      }),
+      { params: Promise.resolve({ id: "req-1" }) }
+    );
+    expect(releaseRes.status).toBe(200);
+    expect(releaseDb.operations[1].payload).toEqual({
+      assigned_staff_id: null,
+      assigned_by_staff_id: null,
+      assigned_at: null,
+      status: "PENDING",
+    });
+
+    // 9. Rejects claiming COMPLETED or INITIATED requests -> 400
+    for (const badStatus of ["INITIATED", "DRAFT_AWAITING_ADVANCE", "COMPLETED", "CANCELED"]) {
+      mockGetSupabaseAdmin.mockReturnValue(
+        createSupabaseMock([
+          staffAuthDbResponse({ id: admin2Id, username: "bob", role: "admin" }),
+          { data: null, error: null },
+          {
+            data: { id: "req-bad", status: badStatus, assigned_staff_id: null },
+            error: null,
+          },
+        ]).client
+      );
+      const badRes = await requestAssignmentPatch(
+        makeJsonRequest("http://localhost/api/admin/requests/req-bad/assignment", "PATCH", {
+          action: "claim",
+        }),
+        { params: Promise.resolve({ id: "req-bad" }) }
+      );
+      expect(badRes.status).toBe(400);
+    }
+  });
+
+  it("blocks starting/completing unassigned requests, restricts assigned work to assignee/owner, and filters requests by assignee", async () => {
+    const adminId = "11111111-1111-4111-8111-111111111111";
+    const otherAdminId = "22222222-2222-4222-8222-222222222222";
+    const ownerId = "33333333-3333-4333-8333-333333333333";
+
+    setSessionCookie({ staffId: adminId, username: "alice", role: "admin" });
+
+    // 1. Unassigned PENDING -> IN_PROGRESS is rejected (400)
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: adminId, username: "alice", role: "admin" }),
+        {
+          data: {
+            id: "req-unassigned",
+            status: "PENDING",
+            assigned_staff_id: null,
+            service_snapshot: { isCollectibleOnline: false },
+          },
+          error: null,
+        },
+      ]).client
+    );
+    const startUnassignedRes = await requestStatusPatch(
+      makeJsonRequest("http://localhost/api/admin/requests/req-unassigned/status", "PATCH", {
+        status: "IN_PROGRESS",
+      }),
+      { params: Promise.resolve({ id: "req-unassigned" }) }
+    );
+    expect(startUnassignedRes.status).toBe(400);
+
+    // 2. Non-assignee admin cannot start/complete or upload deliverables -> 403
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: adminId, username: "alice", role: "admin" }),
+        {
+          data: {
+            id: "req-other",
+            status: "PENDING",
+            assigned_staff_id: otherAdminId,
+            service_snapshot: { isCollectibleOnline: false },
+          },
+          error: null,
+        },
+      ]).client
+    );
+    const otherStatusRes = await requestStatusPatch(
+      makeJsonRequest("http://localhost/api/admin/requests/req-other/status", "PATCH", {
+        status: "IN_PROGRESS",
+      }),
+      { params: Promise.resolve({ id: "req-other" }) }
+    );
+    expect(otherStatusRes.status).toBe(403);
+
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: adminId, username: "alice", role: "admin" }),
+        {
+          data: {
+            id: "req-unassigned",
+            status: "PENDING",
+            files_purged_at: null,
+            assigned_staff_id: null,
+          },
+          error: null,
+        },
+      ]).client
+    );
+    const unassignedUploadRes = await deliverableUploadUrlPost(
+      makeJsonRequest(
+        "http://localhost/api/admin/requests/req-unassigned/deliverables/upload-url",
+        "POST",
+        { filename: "out.pdf", mimeType: "application/pdf", sizeBytes: 100 }
+      ),
+      { params: Promise.resolve({ id: "req-unassigned" }) }
+    );
+    expect(unassignedUploadRes.status).toBe(400);
+
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: adminId, username: "alice", role: "admin" }),
+        {
+          data: {
+            id: "req-other",
+            status: "IN_PROGRESS",
+            files_purged_at: null,
+            assigned_staff_id: otherAdminId,
+          },
+          error: null,
+        },
+      ]).client
+    );
+    const otherUploadRes = await deliverableUploadUrlPost(
+      makeJsonRequest(
+        "http://localhost/api/admin/requests/req-other/deliverables/upload-url",
+        "POST",
+        { filename: "out.pdf", mimeType: "application/pdf", sizeBytes: 100 }
+      ),
+      { params: Promise.resolve({ id: "req-other" }) }
+    );
+    expect(otherUploadRes.status).toBe(403);
+
+    // 3. Owner can still start work on a request assigned to another admin -> 200
+    setSessionCookie({ staffId: ownerId, username: "boss", role: "owner" });
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: ownerId, username: "boss", role: "owner" }),
+        {
+          data: {
+            id: "req-other",
+            status: "PENDING",
+            assigned_staff_id: otherAdminId,
+            service_snapshot: { isCollectibleOnline: false },
+          },
+          error: null,
+        },
+        {
+          data: {
+            id: "req-other",
+            status: "IN_PROGRESS",
+            assigned_staff_id: otherAdminId,
+          },
+          error: null,
+        },
+      ]).client
+    );
+    const ownerStartRes = await requestStatusPatch(
+      makeJsonRequest("http://localhost/api/admin/requests/req-other/status", "PATCH", {
+        status: "IN_PROGRESS",
+      }),
+      { params: Promise.resolve({ id: "req-other" }) }
+    );
+    expect(ownerStartRes.status).toBe(200);
+
+    // 4. GET /api/admin/requests assignee filters (ME, UNASSIGNED, UUID, invalid)
+    setSessionCookie({ staffId: adminId, username: "alice", role: "admin" });
+    const meDb = createSupabaseMock([
+      staffAuthDbResponse({ id: adminId, username: "alice", role: "admin" }),
+      { data: [], error: null },
+    ]);
+    mockGetSupabaseAdmin.mockReturnValue(meDb.client);
+    const meRes = await requestsGet(
+      new Request("http://localhost/api/admin/requests?assignee=ME")
+    );
+    expect(meRes.status).toBe(200);
+    expect(meDb.operations[1].filters).toContainEqual({
+      method: "eq",
+      args: ["assigned_staff_id", adminId],
+    });
+
+    const unassignedDb = createSupabaseMock([
+      staffAuthDbResponse({ id: adminId, username: "alice", role: "admin" }),
+      { data: [], error: null },
+    ]);
+    mockGetSupabaseAdmin.mockReturnValue(unassignedDb.client);
+    const unassignedListRes = await requestsGet(
+      new Request("http://localhost/api/admin/requests?assignee=UNASSIGNED")
+    );
+    expect(unassignedListRes.status).toBe(200);
+    expect(unassignedDb.operations[1].filters).toContainEqual({
+      method: "is",
+      args: ["assigned_staff_id", null],
+    });
+
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: adminId, username: "alice", role: "admin" }),
+      ]).client
+    );
+    const adminOtherFilterRes = await requestsGet(
+      new Request(`http://localhost/api/admin/requests?assignee=${otherAdminId}`)
+    );
+    expect(adminOtherFilterRes.status).toBe(403);
+
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: adminId, username: "alice", role: "admin" }),
+      ]).client
+    );
+    const invalidFilterRes = await requestsGet(
+      new Request("http://localhost/api/admin/requests?assignee=not-a-uuid")
+    );
+    expect(invalidFilterRes.status).toBe(400);
+  });
+
+  it("supports age=AGING and age=STALE queue filters and owner-only GET /api/admin/staff/workload", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-30T12:00:00.000Z"));
+
+    const adminId = "11111111-1111-4111-8111-111111111111";
+    const admin2Id = "22222222-2222-4222-8222-222222222222";
+    const ownerId = "33333333-3333-4333-8333-333333333333";
+
+    // 1. GET /api/admin/requests?age=STALE applies lte(updated_at, 12h ago), active statuses, and ascending order
+    setSessionCookie({ staffId: adminId, username: "alice", role: "admin" });
+    const staleDb = createSupabaseMock([
+      staffAuthDbResponse({ id: adminId, username: "alice", role: "admin" }),
+      { data: [], error: null },
+    ]);
+    mockGetSupabaseAdmin.mockReturnValue(staleDb.client);
+    const staleRes = await requestsGet(
+      new Request("http://localhost/api/admin/requests?age=STALE")
+    );
+    expect(staleRes.status).toBe(200);
+    expect(staleDb.operations[1].filters).toContainEqual({
+      method: "in",
+      args: ["status", ["PENDING", "IN_PROGRESS"]],
+    });
+    expect(staleDb.operations[1].filters).toContainEqual({
+      method: "lte",
+      args: ["updated_at", "2026-11-30T00:00:00.000Z"],
+    });
+    expect(staleDb.operations[1].filters).toContainEqual({
+      method: "order",
+      args: ["updated_at", { ascending: true }],
+    });
+
+    // Invalid age -> 400
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: adminId, username: "alice", role: "admin" }),
+      ]).client
+    );
+    const badAgeRes = await requestsGet(
+      new Request("http://localhost/api/admin/requests?age=ANCIENT")
+    );
+    expect(badAgeRes.status).toBe(400);
+
+    // 2. Admin calling GET /api/admin/staff/workload -> 403 Forbidden
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: adminId, username: "alice", role: "admin" }),
+      ]).client
+    );
+    const adminWorkloadRes = await staffWorkloadGet(
+      new Request("http://localhost/api/admin/staff/workload")
+    );
+    expect(adminWorkloadRes.status).toBe(403);
+
+    // 3. Owner calling GET /api/admin/staff/workload?period=month -> 200 with least-busy-first aggregation
+    setSessionCookie({ staffId: ownerId, username: "boss", role: "owner" });
+    const workloadDb = createSupabaseMock([
+      staffAuthDbResponse({ id: ownerId, username: "boss", role: "owner" }),
+      {
+        data: [
+          { id: ownerId, username: "boss", role: "owner", is_active: true },
+          { id: adminId, username: "alice", role: "admin", is_active: true },
+          { id: admin2Id, username: "bob", role: "admin", is_active: true },
+        ],
+        error: null,
+      },
+      {
+        data: [
+          {
+            assigned_staff_id: null,
+            status: "PENDING",
+            updated_at: "2026-11-29T10:00:00.000Z", // stale unassigned
+          },
+          {
+            assigned_staff_id: adminId,
+            status: "PENDING",
+            updated_at: "2026-11-30T11:00:00.000Z", // fresh
+          },
+          {
+            assigned_staff_id: adminId,
+            status: "IN_PROGRESS",
+            updated_at: "2026-11-29T20:00:00.000Z", // stale (16h)
+          },
+          {
+            assigned_staff_id: ownerId,
+            status: "IN_PROGRESS",
+            updated_at: "2026-11-30T10:00:00.000Z", // fresh
+          },
+        ],
+        error: null,
+      },
+      {
+        data: [
+          { assigned_staff_id: admin2Id, terminal_at: "2026-11-15T10:00:00.000Z" },
+          { assigned_staff_id: admin2Id, terminal_at: "2026-11-20T10:00:00.000Z" },
+          { assigned_staff_id: ownerId, terminal_at: "2026-11-28T10:00:00.000Z" },
+        ],
+        error: null,
+      },
+    ]);
+    mockGetSupabaseAdmin.mockReturnValue(workloadDb.client);
+
+    const workloadRes = await staffWorkloadGet(
+      new Request("http://localhost/api/admin/staff/workload?period=month")
+    );
+    expect(workloadRes.status).toBe(200);
+    const workloadBody = await workloadRes.json();
+    expect(workloadBody.period).toBe("month");
+    expect(workloadBody.summary).toEqual({
+      totalActiveAssigned: 3,
+      totalUnassignedActive: 1,
+      totalStaleActive: 2,
+      idleStaffCount: 1,
+      busyStaffCount: 2,
+    });
+    // Sorted least-busy-first: bob (0), boss (1), alice (2)
+    expect(workloadBody.workload).toEqual([
+      {
+        staffId: admin2Id,
+        username: "bob",
+        role: "admin",
+        pendingCount: 0,
+        inProgressCount: 0,
+        activeCount: 0,
+        staleCount: 0,
+        completedCount: 2,
+        loadState: "idle",
+      },
+      {
+        staffId: ownerId,
+        username: "boss",
+        role: "owner",
+        pendingCount: 0,
+        inProgressCount: 1,
+        activeCount: 1,
+        staleCount: 0,
+        completedCount: 1,
+        loadState: "busy",
+      },
+      {
+        staffId: adminId,
+        username: "alice",
+        role: "admin",
+        pendingCount: 1,
+        inProgressCount: 1,
+        activeCount: 2,
+        staleCount: 1,
+        completedCount: 0,
+        loadState: "busy",
+      },
+    ]);
+
+    // 4. Invalid period -> 400
+    mockGetSupabaseAdmin.mockReturnValue(
+      createSupabaseMock([
+        staffAuthDbResponse({ id: ownerId, username: "boss", role: "owner" }),
+      ]).client
+    );
+    const badPeriodRes = await staffWorkloadGet(
+      new Request("http://localhost/api/admin/staff/workload?period=10y")
+    );
+    expect(badPeriodRes.status).toBe(400);
   });
 });

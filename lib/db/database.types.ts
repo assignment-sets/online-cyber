@@ -196,6 +196,35 @@ export type Database = {
         }
         Relationships: []
       }
+      staff_presence: {
+        Row: {
+          client_id: string
+          created_at: string
+          last_seen_at: string
+          staff_id: string
+        }
+        Insert: {
+          client_id: string
+          created_at?: string
+          last_seen_at?: string
+          staff_id: string
+        }
+        Update: {
+          client_id?: string
+          created_at?: string
+          last_seen_at?: string
+          staff_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "staff_presence_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "staff_users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       staff_users: {
         Row: {
           created_at: string
@@ -238,6 +267,9 @@ export type Database = {
         Row: {
           advance_required_paise: number
           amount_paid_paise: number
+          assigned_at: string | null
+          assigned_by_staff_id: string | null
+          assigned_staff_id: string | null
           cancellation_reason: string | null
           created_at: string
           customer_email: string | null
@@ -260,6 +292,9 @@ export type Database = {
         Insert: {
           advance_required_paise: number
           amount_paid_paise?: number
+          assigned_at?: string | null
+          assigned_by_staff_id?: string | null
+          assigned_staff_id?: string | null
           cancellation_reason?: string | null
           created_at?: string
           customer_email?: string | null
@@ -282,6 +317,9 @@ export type Database = {
         Update: {
           advance_required_paise?: number
           amount_paid_paise?: number
+          assigned_at?: string | null
+          assigned_by_staff_id?: string | null
+          assigned_staff_id?: string | null
           cancellation_reason?: string | null
           created_at?: string
           customer_email?: string | null
@@ -302,6 +340,20 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "work_requests_assigned_by_staff_id_fkey"
+            columns: ["assigned_by_staff_id"]
+            isOneToOne: false
+            referencedRelation: "staff_users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "work_requests_assigned_staff_id_fkey"
+            columns: ["assigned_staff_id"]
+            isOneToOne: false
+            referencedRelation: "staff_users"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "work_requests_service_id_fkey"
             columns: ["service_id"]

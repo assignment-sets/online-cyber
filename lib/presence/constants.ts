@@ -1,0 +1,4 @@
+export const STAFF_HEARTBEAT_INTERVAL_MS = 30_000;
+export const STAFF_ONLINE_TTL_MS = 90_000;
+export const STAFF_CLIENT_ID_MIN_LENGTH = 8;
+export const STAFF_CLIENT_ID_MAX_LENGTH = 128;

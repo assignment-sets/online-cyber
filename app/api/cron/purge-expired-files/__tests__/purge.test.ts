@@ -211,6 +211,9 @@ function makeWorkRequest(overrides: Partial<WorkRequestRow> = {}): WorkRequestRo
     terminal_at: "2026-11-02T10:00:00.000Z",
     files_expire_at: "2026-11-16T10:00:00.000Z",
     files_purged_at: null,
+    assigned_staff_id: null,
+    assigned_by_staff_id: null,
+    assigned_at: null,
     ...overrides,
   };
 }

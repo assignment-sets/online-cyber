@@ -26,6 +26,12 @@ import {
   isValidWorkToken,
   normalizeWorkToken,
 } from "../tokens";
+import {
+  formatRelativeAge,
+  getAgingCutoffIso,
+  getWorkAgeTier,
+  getWorkloadPeriodStartIso,
+} from "../work-aging";
 
 const sampleFormSchema: FormFieldDefinition[] = [
   {
@@ -757,5 +763,60 @@ describe("tokens", () => {
     expect(normalizeWorkToken("  oc-7k9p3m \n")).toBe("OC-7K9P3M");
     expect(isValidWorkToken(normalizeWorkToken(" oc-7k9p3m "))).toBe(true);
     expect(isValidWorkToken("OC-0O1I23")).toBe(false);
+  });
+});
+
+describe("work-aging", () => {
+  it("classifies fresh (<3h), aging (3h-12h), and stale (12h+) timestamps", () => {
+    const nowMs = Date.UTC(2026, 10, 30, 12, 0, 0);
+    const twoHoursAgo = new Date(nowMs - 2 * 60 * 60 * 1000).toISOString();
+    const threeHoursAgo = new Date(nowMs - 3 * 60 * 60 * 1000).toISOString();
+    const elevenHoursAgo = new Date(nowMs - 11 * 60 * 60 * 1000).toISOString();
+    const twelveHoursAgo = new Date(nowMs - 12 * 60 * 60 * 1000).toISOString();
+
+    expect(getWorkAgeTier(twoHoursAgo, nowMs)).toBe("fresh");
+    expect(getWorkAgeTier(threeHoursAgo, nowMs)).toBe("aging");
+    expect(getWorkAgeTier(elevenHoursAgo, nowMs)).toBe("aging");
+    expect(getWorkAgeTier(twelveHoursAgo, nowMs)).toBe("stale");
+  });
+
+  it("formats compact relative durations and computes cutoffs & IST period bounds", () => {
+    // 2026-11-30 19:00 UTC -> 2026-12-01 00:30 IST (checks IST date rollover)
+    const nowMs = Date.UTC(2026, 10, 30, 19, 0, 0);
+
+    expect(formatRelativeAge(new Date(nowMs - 20_000).toISOString(), nowMs)).toBe(
+      "<1m"
+    );
+    expect(
+      formatRelativeAge(new Date(nowMs - 25 * 60_000).toISOString(), nowMs)
+    ).toBe("25m");
+    expect(
+      formatRelativeAge(new Date(nowMs - 5 * 3600_000).toISOString(), nowMs)
+    ).toBe("5h");
+    expect(
+      formatRelativeAge(new Date(nowMs - 36 * 3600_000).toISOString(), nowMs)
+    ).toBe("1d");
+
+    expect(getAgingCutoffIso("AGING", nowMs)).toBe(
+      new Date(nowMs - 3 * 3600_000).toISOString()
+    );
+    expect(getAgingCutoffIso("STALE", nowMs)).toBe(
+      new Date(nowMs - 12 * 3600_000).toISOString()
+    );
+
+    // 2026-12-01 00:00:00 IST == 2026-11-30 18:30:00.000Z
+    expect(getWorkloadPeriodStartIso("today", nowMs)).toBe(
+      "2026-11-30T18:30:00.000Z"
+    );
+    expect(getWorkloadPeriodStartIso("month", nowMs)).toBe(
+      "2026-11-30T18:30:00.000Z"
+    );
+    // 2026-11-01 00:00:00 IST == 2026-10-31 18:30:00.000Z
+    expect(getWorkloadPeriodStartIso("2m", nowMs)).toBe(
+      "2026-10-31T18:30:00.000Z"
+    );
+    expect(getWorkloadPeriodStartIso("7d", nowMs)).toBe(
+      new Date(nowMs - 7 * 24 * 3600_000).toISOString()
+    );
   });
 });

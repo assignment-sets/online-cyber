@@ -4,6 +4,7 @@ import { getSupabaseAdmin } from "@/lib/db/supabase-admin";
 import { createPresignedDownloadUrl } from "@/lib/storage/r2";
 import {
   BadRequestError,
+  WORK_REQUEST_WITH_ASSIGNEE_SELECT,
   handleAdminRouteError,
   isPostgresErrorCode,
   type IdRouteContext,
@@ -30,7 +31,7 @@ export async function GET(
     const supabase = getSupabaseAdmin();
     const { data: workRequest, error: requestError } = await supabase
       .from("work_requests")
-      .select("*")
+      .select(WORK_REQUEST_WITH_ASSIGNEE_SELECT)
       .eq("id", requestId)
       .maybeSingle();
 
