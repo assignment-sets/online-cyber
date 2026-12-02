@@ -122,7 +122,13 @@ export async function emitStaffEvent(
 
   if (claim.should_dispatch) {
     const payload = buildNotificationPayload(event, claim.batch_count);
-    return fanOutToOnlineStaff(payload);
+    const result = await fanOutToOnlineStaff(payload);
+    logger.info("Staff notification dispatched", {
+      eventType: event.type,
+      batchCount: claim.batch_count,
+      ...result,
+    });
+    return result;
   }
 
   // Only the first suppressed event in a burst window waits to flush a trailing summary push.
@@ -156,7 +162,13 @@ export async function emitStaffEvent(
   }
 
   const summaryPayload = buildNotificationPayload(event, count);
-  return fanOutToOnlineStaff(summaryPayload);
+  const result = await fanOutToOnlineStaff(summaryPayload);
+  logger.info("Staff burst notification flushed", {
+    eventType: event.type,
+    batchCount: count,
+    ...result,
+  });
+  return result;
 }
 
 /**

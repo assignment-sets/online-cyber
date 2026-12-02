@@ -1,4 +1,4 @@
-import webpush from "web-push";
+import { sendNotification } from "web-push";
 import { logger } from "@/lib/logger";
 import {
   removePushSubscriptionsByEndpoints,
@@ -26,7 +26,8 @@ function getVapidConfig(): {
   const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim();
   const privateKey = process.env.VAPID_PRIVATE_KEY?.trim();
   const subject =
-    process.env.VAPID_SUBJECT?.trim() || "mailto:admin@onlinecyber.local";
+    process.env.VAPID_SUBJECT?.trim() ||
+    "https://online-cyber-gourab-mondals-projects.vercel.app";
 
   if (!publicKey || !privateKey) {
     return null;
@@ -76,7 +77,7 @@ export async function sendPushToSubscriptions(
 
   const settled = await Promise.allSettled(
     targets.map((sub) =>
-      webpush.sendNotification(
+      sendNotification(
         {
           endpoint: sub.endpoint,
           keys: {

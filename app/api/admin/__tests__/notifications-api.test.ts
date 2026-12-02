@@ -45,9 +45,7 @@ vi.mock("@/lib/db/supabase-admin", () => ({
 }));
 
 vi.mock("web-push", () => ({
-  default: {
-    sendNotification: mockSendNotification,
-  },
+  sendNotification: mockSendNotification,
 }));
 
 vi.mock("@/lib/presence/staff-presence", () => ({
