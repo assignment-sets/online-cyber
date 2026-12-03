@@ -94,7 +94,7 @@ export function ServiceCatalog({ services }: ServiceCatalogProps) {
             placeholder="Search services…"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
-            className="h-11 pr-10 pl-9 text-base"
+            className="h-11 pr-10 pl-9 text-base [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
           />
           {searchQuery ? (
             <Button
@@ -175,7 +175,7 @@ export function ServiceCatalog({ services }: ServiceCatalogProps) {
               placeholder="Search services…"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
-              className="h-9 pr-8 pl-8 text-sm"
+              className="h-9 pr-8 pl-8 text-sm [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
             />
             {searchQuery ? (
               <Button
