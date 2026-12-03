@@ -20,6 +20,7 @@ export {
   fetchCashfreeOrder,
   fetchCashfreeOrderPayments,
   getCashfreeEnv,
+  isCashfreeOrderAlreadyExistsError,
   paiseToInrAmount,
   resolveAppBaseUrl,
   sanitizeCustomerPhone,

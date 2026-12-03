@@ -32,6 +32,34 @@ export interface CashfreeOrderStatusResult {
   orderId: string;
   orderStatus: string;
   orderAmountPaise: number;
+  paymentSessionId?: string | null;
+}
+
+/**
+ * Returns true when a Cashfree SDK error represents HTTP 409 / order_already_exists
+ * (e.g. a same-millisecond multi-tab race creating the same deterministic order_id).
+ */
+export function isCashfreeOrderAlreadyExistsError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+
+  const record = error as {
+    status?: number;
+    response?: {
+      status?: number;
+      data?: {
+        code?: string;
+      };
+    };
+  };
+
+  if (record.response?.status === 409 || record.status === 409) {
+    return true;
+  }
+
+  const code = record.response?.data?.code?.toLowerCase() ?? "";
+  return code === "order_already_exists";
 }
 
 export interface CashfreePaymentAttempt {
@@ -203,6 +231,7 @@ export async function fetchCashfreeOrder(
     orderId: data.order_id,
     orderStatus: String(data.order_status ?? ""),
     orderAmountPaise: Math.round(Number(data.order_amount ?? 0) * 100),
+    paymentSessionId: data.payment_session_id ?? null,
   };
 }
 

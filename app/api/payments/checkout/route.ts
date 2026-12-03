@@ -8,9 +8,14 @@ import { getServiceNameFromSnapshot } from "@/lib/notifications/staff-events";
 import {
   applySuccessfulWorkRequestPayment,
   createCashfreeUpiOrder,
+  fetchCashfreeOrder,
+  finalizeCashfreePayment,
+  getCashfreeEnv,
   getConfiguredPaymentProviderName,
   getPaymentProvider,
+  isCashfreeOrderAlreadyExistsError,
   resolveAppBaseUrl,
+  type PaymentType,
 } from "@/lib/payments";
 
 const CheckoutBodySchema = z.object({
@@ -32,10 +37,51 @@ function toFieldErrors(issues: z.ZodIssue[]): FieldErrors {
   return fieldErrors;
 }
 
-function buildCashfreeOrderId(requestId: string): string {
-  const compactReq = requestId.replace(/-/g, "").slice(0, 12);
-  const entropy = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
-  return `oc_${compactReq}_${entropy}`;
+const TERMINAL_FAILED_ORDER_STATUSES = new Set([
+  "EXPIRED",
+  "TERMINATED",
+  "TERMINATION_REQUESTED",
+]);
+
+function buildCashfreeOrderId(
+  requestId: string,
+  paymentType: PaymentType,
+  attemptNumber = 1
+): string {
+  const compactReq = requestId.replace(/-/g, "");
+  const suffix = attemptNumber > 1 ? `_${attemptNumber}` : "";
+  return `oc_${compactReq}_${paymentType}${suffix}`;
+}
+
+function getMetadataString(
+  metadata: Json | null | undefined,
+  key: string
+): string | null {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+    return null;
+  }
+  const value = (metadata as Record<string, unknown>)[key];
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
+}
+
+function toCheckoutSuccessResponse(
+  result: Extract<
+    Awaited<ReturnType<typeof finalizeCashfreePayment>>,
+    { status: "SUCCESS" }
+  >
+) {
+  return NextResponse.json(
+    {
+      status: "SUCCESS" as const,
+      paymentRef: result.paymentRef,
+      token: result.token,
+      requestStatus: result.requestStatus,
+      totalAmountPaise: result.totalAmountPaise,
+      amountPaidPaise: result.amountPaidPaise,
+      balanceDuePaise: result.balanceDuePaise,
+    },
+    { status: 200 }
+  );
 }
 
 /**
@@ -126,24 +172,212 @@ export async function POST(request: NextRequest) {
     const providerName = getConfiguredPaymentProviderName();
 
     if (providerName === "cashfree") {
-      const orderId = buildCashfreeOrderId(requestId);
+      const { data: existingPayments, error: existingFetchError } =
+        await supabase
+          .from("payments")
+          .select("id, provider_ref, status, amount_paise, metadata, created_at")
+          .eq("provider", "cashfree")
+          .eq("request_id", requestId)
+          .eq("payment_type", paymentType)
+          .order("created_at", { ascending: false });
+
+      if (existingFetchError) {
+        throw new Error(
+          `Failed to check existing Cashfree payments: ${existingFetchError.message}`
+        );
+      }
+
+      const environment = getCashfreeEnv();
+      const existingList = existingPayments ?? [];
+      const latestExisting = existingList[0];
+
+      if (latestExisting && latestExisting.status === "PENDING") {
+        const existingOrder = await fetchCashfreeOrder(
+          latestExisting.provider_ref
+        );
+
+        if (existingOrder.orderStatus === "PAID") {
+          const finalized = await finalizeCashfreePayment({
+            orderId: latestExisting.provider_ref,
+            outcome: "SUCCESS",
+            expectedAmountPaise: existingOrder.orderAmountPaise,
+            providerMetadata: {
+              cf_order_id: existingOrder.cfOrderId,
+              order_status: existingOrder.orderStatus,
+              verified_via: "checkout_reconcile",
+            },
+          });
+
+          if ("amountMismatch" in finalized) {
+            logger.error("Cashfree checkout reconcile amount mismatch", {
+              orderId: latestExisting.provider_ref,
+              expectedPaise: finalized.expectedPaise,
+              receivedPaise: finalized.receivedPaise,
+            });
+            return NextResponse.json(
+              { error: "Order amount mismatch during verification." },
+              { status: 400 }
+            );
+          }
+
+          if (finalized.found && finalized.status === "SUCCESS") {
+            return toCheckoutSuccessResponse(finalized);
+          }
+        }
+
+        if (existingOrder.orderStatus === "ACTIVE") {
+          const reusableSessionId =
+            existingOrder.paymentSessionId ??
+            getMetadataString(latestExisting.metadata, "payment_session_id");
+
+          if (
+            reusableSessionId &&
+            (existingOrder.orderAmountPaise === 0 ||
+              existingOrder.orderAmountPaise === amountPaise)
+          ) {
+            return NextResponse.json(
+              {
+                status: "PENDING",
+                provider: "cashfree",
+                orderId: latestExisting.provider_ref,
+                paymentSessionId: reusableSessionId,
+                environment,
+              },
+              { status: 200 }
+            );
+          }
+        }
+
+        if (TERMINAL_FAILED_ORDER_STATUSES.has(existingOrder.orderStatus)) {
+          await finalizeCashfreePayment({
+            orderId: latestExisting.provider_ref,
+            outcome: "FAILED",
+            providerMetadata: {
+              cf_order_id: existingOrder.cfOrderId,
+              order_status: existingOrder.orderStatus,
+              verified_via: "checkout_reconcile",
+            },
+          });
+        }
+      }
+
+      const usedOrderIds = new Set(existingList.map((row) => row.provider_ref));
+      let attemptNumber = 1;
+      while (
+        usedOrderIds.has(
+          buildCashfreeOrderId(requestId, paymentType, attemptNumber)
+        )
+      ) {
+        attemptNumber += 1;
+      }
+
+      const orderId = buildCashfreeOrderId(
+        requestId,
+        paymentType,
+        attemptNumber
+      );
       const baseUrl = resolveAppBaseUrl();
       const serviceName = getServiceNameFromSnapshot(
         workRequest.service_snapshot
       );
 
-      const order = await createCashfreeUpiOrder({
-        orderId,
-        amountPaise,
-        customerId: requestId,
-        customerPhone: workRequest.customer_phone,
-        customerEmail: workRequest.customer_email,
-        notifyUrl: baseUrl ? `${baseUrl}/api/payments/webhook` : null,
-        returnUrl: baseUrl
-          ? `${baseUrl}/track?order_id=${encodeURIComponent(orderId)}`
-          : null,
-        orderNote: `${serviceName} (${paymentType})`,
-      });
+      let order: {
+        cfOrderId: string;
+        orderId: string;
+        paymentSessionId: string;
+        environment: typeof environment;
+      };
+
+      try {
+        order = await createCashfreeUpiOrder({
+          orderId,
+          amountPaise,
+          customerId: requestId,
+          customerPhone: workRequest.customer_phone,
+          customerEmail: workRequest.customer_email,
+          notifyUrl: baseUrl ? `${baseUrl}/api/payments/webhook` : null,
+          returnUrl: baseUrl
+            ? `${baseUrl}/track?order_id=${encodeURIComponent(orderId)}`
+            : null,
+          orderNote: `${serviceName} (${paymentType})`,
+        });
+      } catch (createError) {
+        if (!isCashfreeOrderAlreadyExistsError(createError)) {
+          throw createError;
+        }
+
+        const racedOrder = await fetchCashfreeOrder(orderId);
+
+        const { error: raceInsertError } = await supabase
+          .from("payments")
+          .insert({
+            request_id: requestId,
+            payment_type: paymentType,
+            provider: "cashfree",
+            provider_ref: racedOrder.orderId,
+            amount_paise: amountPaise,
+            status: "PENDING",
+            completed_at: null,
+            metadata: {
+              cf_order_id: racedOrder.cfOrderId,
+              ...(racedOrder.paymentSessionId
+                ? { payment_session_id: racedOrder.paymentSessionId }
+                : {}),
+              environment,
+              payment_methods: "upi",
+            } as Json,
+          });
+
+        if (raceInsertError && raceInsertError.code !== "23505") {
+          throw new Error(
+            `Failed to record concurrent Cashfree payment: ${raceInsertError.message}`
+          );
+        }
+
+        if (racedOrder.orderStatus === "PAID") {
+          const finalized = await finalizeCashfreePayment({
+            orderId: racedOrder.orderId,
+            outcome: "SUCCESS",
+            expectedAmountPaise: racedOrder.orderAmountPaise,
+            providerMetadata: {
+              cf_order_id: racedOrder.cfOrderId,
+              order_status: racedOrder.orderStatus,
+              verified_via: "checkout_race_reconcile",
+            },
+          });
+
+          if ("amountMismatch" in finalized) {
+            logger.error("Cashfree checkout race reconcile amount mismatch", {
+              orderId: racedOrder.orderId,
+              expectedPaise: finalized.expectedPaise,
+              receivedPaise: finalized.receivedPaise,
+            });
+            return NextResponse.json(
+              { error: "Order amount mismatch during verification." },
+              { status: 400 }
+            );
+          }
+
+          if (finalized.found && finalized.status === "SUCCESS") {
+            return toCheckoutSuccessResponse(finalized);
+          }
+        }
+
+        if (racedOrder.orderStatus === "ACTIVE" && racedOrder.paymentSessionId) {
+          return NextResponse.json(
+            {
+              status: "PENDING",
+              provider: "cashfree",
+              orderId: racedOrder.orderId,
+              paymentSessionId: racedOrder.paymentSessionId,
+              environment,
+            },
+            { status: 200 }
+          );
+        }
+
+        throw createError;
+      }
 
       const { error: pendingInsertError } = await supabase
         .from("payments")
@@ -163,7 +397,7 @@ export async function POST(request: NextRequest) {
           } as Json,
         });
 
-      if (pendingInsertError) {
+      if (pendingInsertError && pendingInsertError.code !== "23505") {
         throw new Error(
           `Failed to record pending Cashfree payment: ${pendingInsertError.message}`
         );
