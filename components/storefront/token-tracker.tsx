@@ -125,6 +125,54 @@ function ReceiptRows({
   );
 }
 
+/** Compact three-up payment summary for narrow screens. */
+function PaymentStrip({
+  totalAmountPaise,
+  amountPaidPaise,
+  balanceDuePaise,
+}: {
+  totalAmountPaise: number;
+  amountPaidPaise: number;
+  balanceDuePaise: number;
+}) {
+  const hasBalanceDue = balanceDuePaise > 0;
+  const isSettled = !hasBalanceDue && totalAmountPaise > 0;
+  const items = [
+    {
+      label: "Total",
+      value: formatPaiseToInr(totalAmountPaise),
+      tone: "text-foreground",
+    },
+    {
+      label: "Paid",
+      value: formatPaiseToInr(amountPaidPaise),
+      tone: amountPaidPaise > 0 ? "text-success" : "text-foreground",
+    },
+    {
+      label: "Balance",
+      value: formatPaiseToInr(balanceDuePaise),
+      tone: hasBalanceDue
+        ? "text-warning"
+        : isSettled
+          ? "text-success"
+          : "text-foreground",
+    },
+  ];
+
+  return (
+    <dl className="grid grid-cols-3 divide-x rounded-lg bg-muted/40 tabular-nums">
+      {items.map((item) => (
+        <div key={item.label} className="flex min-w-0 flex-col gap-1 px-3 py-2.5">
+          <dt className="text-xs text-muted-foreground">{item.label}</dt>
+          <dd className={cn("truncate text-sm font-semibold", item.tone)}>
+            {item.value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 function TimelineRows({
   createdAt,
   updatedAt,
@@ -379,8 +427,6 @@ export function TokenTracker({
 
   const fulfillment = getFulfillmentMeta(data.isCollectibleOnline);
   const FulfillmentIcon = fulfillment.icon;
-  const hasBalanceDue = data.balanceDuePaise > 0;
-  const isSettled = !hasBalanceDue && data.totalAmountPaise > 0;
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
@@ -418,50 +464,62 @@ export function TokenTracker({
           aria-label="Request status"
           className="flex flex-col rounded-xl bg-card ring-1 ring-foreground/10"
         >
-          <div className="flex flex-col gap-2.5 p-5 sm:p-6">
-            <div className="flex items-start justify-between gap-3">
-              <h1 className="font-heading text-xl font-semibold tracking-tight text-balance text-foreground sm:text-2xl">
+          <div className="flex flex-col gap-4 p-4 sm:p-6">
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-muted-foreground">
+                <RequestStatusBadge status={data.status} className="shrink-0" />
+                <span className="inline-flex items-center gap-1.5">
+                  <FulfillmentIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{fulfillment.label}</span>
+                </span>
+              </div>
+              <h1 className="font-heading text-xl leading-tight font-semibold tracking-tight text-pretty break-words text-foreground sm:text-2xl">
                 {data.serviceName}
               </h1>
-              <RequestStatusBadge status={data.status} className="mt-0.5 shrink-0" />
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed bg-muted/30 py-1.5 pr-1.5 pl-3 sm:self-start sm:pl-3.5">
+              <div className="flex min-w-0 flex-col">
+                <span className="text-[0.6875rem] leading-none font-medium tracking-wide text-muted-foreground uppercase">
+                  Work token
+                </span>
+                <span
+                  translate="no"
+                  className="truncate pt-1 font-mono text-base font-semibold tracking-wider text-foreground"
+                >
+                  {data.token}
+                </span>
+              </div>
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 onClick={() => void handleCopyToken(data.token)}
                 aria-label={`Copy token ${data.token}`}
-                className="-ml-2 h-8 gap-1.5 px-2 font-mono text-sm font-medium tracking-wide text-foreground"
+                className="h-10 shrink-0 gap-1.5 px-3 text-muted-foreground hover:text-foreground"
               >
-                <span translate="no">{data.token}</span>
                 {copiedToken ? (
-                  <CheckIcon className="text-success" aria-hidden="true" />
+                  <CheckIcon
+                    data-icon="inline-start"
+                    className="text-success"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <CopyIcon className="text-muted-foreground" aria-hidden="true" />
+                  <CopyIcon data-icon="inline-start" aria-hidden="true" />
                 )}
+                {copiedToken ? "Copied" : "Copy"}
               </Button>
               <span className="sr-only" aria-live="polite">
                 {copiedToken
                   ? `Work Token ${data.token} copied to clipboard.`
                   : ""}
               </span>
-
-              <span aria-hidden="true" className="text-border">
-                /
-              </span>
-
-              <span className="inline-flex items-center gap-1.5">
-                <FulfillmentIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>{fulfillment.label}</span>
-              </span>
             </div>
           </div>
 
           <Separator />
 
-          <div className="p-5 sm:p-6">
+          <div className="p-4 sm:p-6">
             <TokenStatusPanel
               token={data.token}
               status={data.status}
@@ -479,47 +537,26 @@ export function TokenTracker({
 
           <div className="lg:hidden">
             <Separator />
+            <div className="flex flex-col gap-3 p-4 sm:p-6">
+              <h2 className="font-heading text-sm font-medium text-foreground">
+                Payment
+              </h2>
+              <PaymentStrip
+                totalAmountPaise={data.totalAmountPaise}
+                amountPaidPaise={data.amountPaidPaise}
+                balanceDuePaise={data.balanceDuePaise}
+              />
+            </div>
+            <Separator />
             <details className="group">
-              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-b-xl px-5 py-3 text-sm select-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none [&::-webkit-details-marker]:hidden sm:px-6">
-                <span className="flex items-center gap-2 tabular-nums">
-                  <span
-                    className={cn(
-                      "font-medium",
-                      hasBalanceDue
-                        ? "text-warning"
-                        : isSettled
-                          ? "text-success"
-                          : "text-foreground"
-                    )}
-                  >
-                    {hasBalanceDue
-                      ? `${formatPaiseToInr(data.balanceDuePaise)} due`
-                      : isSettled
-                        ? `Paid ${formatPaiseToInr(data.amountPaidPaise)}`
-                        : formatPaiseToInr(data.totalAmountPaise)}
-                  </span>
-                  {hasBalanceDue && data.amountPaidPaise > 0 ? (
-                    <span className="text-muted-foreground">
-                      of {formatPaiseToInr(data.totalAmountPaise)}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="inline-flex items-center gap-1 text-muted-foreground">
-                  <span>Receipt &amp; details</span>
-                  <ChevronDownIcon
-                    className="size-4 motion-safe:transition-transform motion-safe:duration-200 group-open:rotate-180"
-                    aria-hidden="true"
-                  />
-                </span>
-              </summary>
-
-              <div className="flex flex-col gap-4 border-t bg-muted/20 px-5 py-4 sm:px-6">
-                <ReceiptRows
-                  totalAmountPaise={data.totalAmountPaise}
-                  amountPaidPaise={data.amountPaidPaise}
-                  balanceDuePaise={data.balanceDuePaise}
+              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-b-xl px-4 py-3 text-sm font-medium text-muted-foreground select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none group-open:rounded-none [&::-webkit-details-marker]:hidden sm:px-6">
+                <span>Activity timeline</span>
+                <ChevronDownIcon
+                  className="size-4 motion-safe:transition-transform motion-safe:duration-200 group-open:rotate-180"
+                  aria-hidden="true"
                 />
-                <Separator />
+              </summary>
+              <div className="px-4 pb-4 sm:px-6 sm:pb-5">
                 <TimelineRows
                   createdAt={data.createdAt}
                   updatedAt={data.updatedAt}

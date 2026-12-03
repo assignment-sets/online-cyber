@@ -9,7 +9,6 @@ import {
   CreditCardIcon,
   DownloadIcon,
   FileTextIcon,
-  MapPinIcon,
   PackageIcon,
   PhoneIcon,
   XCircleIcon,
@@ -389,30 +388,24 @@ export function TokenStatusPanel({
       {status === "COMPLETED" &&
       balanceDuePaise === 0 &&
       !isCollectibleOnline ? (
-        <output className="flex flex-col gap-2.5 rounded-xl bg-success/8 p-4 text-sm">
-          <div className="flex items-center gap-2 font-medium text-foreground">
+        <output className="flex flex-col gap-1.5 rounded-xl bg-success/8 p-4 text-left text-sm">
+          <p className="flex items-center gap-2 text-base font-semibold text-foreground">
             <PackageIcon
               className="size-4 shrink-0 text-success"
               aria-hidden="true"
             />
-            <span>Ready for Physical Pickup</span>
-          </div>
+            Ready for Physical Pickup
+          </p>
 
           {shopAddress ? (
-            <p className="flex items-start gap-2 pl-6 text-foreground">
-              <MapPinIcon
-                className="mt-0.5 size-4 shrink-0 text-success"
-                aria-hidden="true"
-              />
-              <span className="text-pretty">{shopAddress}</span>
-            </p>
+            <p className="text-pretty text-foreground">{shopAddress}</p>
           ) : null}
 
-          <p className="pl-6 text-muted-foreground">
+          <p className="pt-1 text-muted-foreground">
             Show{" "}
             <span
               translate="no"
-              className="font-mono font-medium text-foreground"
+              className="font-mono font-semibold whitespace-nowrap text-foreground"
             >
               {token}
             </span>{" "}
