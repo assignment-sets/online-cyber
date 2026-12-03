@@ -5,9 +5,18 @@ import {
   dispatchStaffEventInBackground,
   getServiceNameFromSnapshot,
 } from "@/lib/notifications/staff-events";
+import type { CashfreePaymentAttempt } from "./cashfree-client";
 import type { CheckoutSuccessPayload, PaymentType } from "./types";
 
 const MAX_TOKEN_UPDATE_ATTEMPTS = 5;
+
+export interface CashfreeAttemptRecord {
+  cf_payment_id: string;
+  status: string;
+  payment_group?: string;
+  bank_reference?: string;
+  updated_at: string;
+}
 
 function isTokenUniqueCollision(error: {
   code?: string;
@@ -21,17 +30,161 @@ function isTokenUniqueCollision(error: {
   return combined.includes("token");
 }
 
+function asPlainObject(
+  value: Json | null | undefined
+): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function normalizeAttemptRecord(raw: unknown): CashfreeAttemptRecord | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const item = raw as Record<string, unknown>;
+  const cfPaymentId =
+    typeof item.cf_payment_id === "string"
+      ? item.cf_payment_id.trim()
+      : typeof item.cf_payment_id === "number"
+        ? String(item.cf_payment_id)
+        : "";
+  const status = typeof item.status === "string" ? item.status.trim() : "";
+
+  if (!cfPaymentId || !status) {
+    return null;
+  }
+
+  return {
+    cf_payment_id: cfPaymentId,
+    status,
+    ...(typeof item.payment_group === "string" && item.payment_group.trim()
+      ? { payment_group: item.payment_group.trim() }
+      : {}),
+    ...(typeof item.bank_reference === "string" && item.bank_reference.trim()
+      ? { bank_reference: item.bank_reference.trim() }
+      : {}),
+    updated_at:
+      typeof item.updated_at === "string" && item.updated_at.trim()
+        ? item.updated_at.trim()
+        : new Date().toISOString(),
+  };
+}
+
+/**
+ * Converts a Cashfree PGOrderFetchPayments item into a normalized CashfreeAttemptRecord.
+ */
+export function toCashfreeAttemptRecord(
+  attempt: CashfreePaymentAttempt,
+  fallbackTimestamp = new Date().toISOString()
+): CashfreeAttemptRecord | null {
+  const cfPaymentId = attempt.cfPaymentId.trim();
+  if (!cfPaymentId) {
+    return null;
+  }
+
+  return {
+    cf_payment_id: cfPaymentId,
+    status: attempt.paymentStatus.trim() || "UNKNOWN",
+    ...(attempt.paymentGroup?.trim()
+      ? { payment_group: attempt.paymentGroup.trim() }
+      : {}),
+    ...(attempt.bankReference?.trim()
+      ? { bank_reference: attempt.bankReference.trim() }
+      : {}),
+    updated_at: attempt.paymentTime?.trim() || fallbackTimestamp,
+  };
+}
+
+/**
+ * Upserts Cashfree payment attempt records by `cf_payment_id` into `metadata.attempts[]`,
+ * preserving earlier PENDING / USER_DROPPED / FAILED attempts even after a later SUCCESS.
+ */
+export function mergeAttemptHistory(
+  existingMetadata: Json | null | undefined,
+  incomingAttempts?: CashfreeAttemptRecord[]
+): CashfreeAttemptRecord[] {
+  const base = asPlainObject(existingMetadata);
+  const existingRaw = Array.isArray(base.attempts) ? base.attempts : [];
+
+  const byId = new Map<
+    string,
+    { record: CashfreeAttemptRecord; order: number }
+  >();
+  let seq = 0;
+
+  for (const item of existingRaw) {
+    const normalized = normalizeAttemptRecord(item);
+    if (!normalized) {
+      continue;
+    }
+    byId.set(normalized.cf_payment_id, { record: normalized, order: seq });
+    seq += 1;
+  }
+
+  for (const rawIncoming of incomingAttempts ?? []) {
+    const incoming = normalizeAttemptRecord(rawIncoming);
+    if (!incoming) {
+      continue;
+    }
+    const existing = byId.get(incoming.cf_payment_id);
+    if (existing) {
+      // Never downgrade an already-SUCCESS attempt due to out-of-order events.
+      const nextStatus =
+        existing.record.status === "SUCCESS" && incoming.status !== "SUCCESS"
+          ? "SUCCESS"
+          : incoming.status;
+      byId.set(incoming.cf_payment_id, {
+        order: existing.order,
+        record: {
+          cf_payment_id: incoming.cf_payment_id,
+          status: nextStatus,
+          ...(incoming.payment_group ?? existing.record.payment_group
+            ? {
+                payment_group:
+                  incoming.payment_group ?? existing.record.payment_group,
+              }
+            : {}),
+          ...(incoming.bank_reference ?? existing.record.bank_reference
+            ? {
+                bank_reference:
+                  incoming.bank_reference ?? existing.record.bank_reference,
+              }
+            : {}),
+          updated_at: incoming.updated_at || existing.record.updated_at,
+        },
+      });
+    } else {
+      byId.set(incoming.cf_payment_id, { record: incoming, order: seq });
+      seq += 1;
+    }
+  }
+
+  return [...byId.values()]
+    .sort((a, b) => {
+      const timeA = Date.parse(a.record.updated_at);
+      const timeB = Date.parse(b.record.updated_at);
+      const validA = Number.isFinite(timeA);
+      const validB = Number.isFinite(timeB);
+      if (validA && validB && timeA !== timeB) {
+        return timeA - timeB;
+      }
+      return a.order - b.order;
+    })
+    .map((entry) => entry.record);
+}
+
 function mergeMetadata(
   existing: Json | null | undefined,
-  extra?: Record<string, unknown>
+  extra?: Record<string, unknown>,
+  attempts?: CashfreeAttemptRecord[]
 ): Json {
-  const base =
-    existing && typeof existing === "object" && !Array.isArray(existing)
-      ? (existing as Record<string, unknown>)
-      : {};
+  const base = asPlainObject(existing);
+  const mergedAttempts = mergeAttemptHistory(existing, attempts);
   return {
     ...base,
     ...(extra ?? {}),
+    ...(mergedAttempts.length > 0 ? { attempts: mergedAttempts } : {}),
   } as Json;
 }
 
@@ -164,6 +317,64 @@ export async function applySuccessfulWorkRequestPayment(params: {
   };
 }
 
+export type SyncCashfreeAttemptsResult =
+  | { found: false }
+  | { found: true; status: string };
+
+/**
+ * Syncs per-attempt Cashfree history into `payments.metadata.attempts[]` without
+ * marking an ACTIVE order row FAILED (allowing customers to retry on the same order_id).
+ */
+export async function syncCashfreeAttempts(params: {
+  orderId: string;
+  attempts?: CashfreeAttemptRecord[];
+  latestStatusMetadata?: Record<string, unknown>;
+}): Promise<SyncCashfreeAttemptsResult> {
+  const { orderId, attempts, latestStatusMetadata } = params;
+  const supabase = getSupabaseAdmin();
+
+  const { data: payment, error: paymentFetchError } = await supabase
+    .from("payments")
+    .select("id, status, metadata")
+    .eq("provider", "cashfree")
+    .eq("provider_ref", orderId)
+    .maybeSingle();
+
+  if (paymentFetchError) {
+    throw new Error(
+      `Failed to load Cashfree payment record: ${paymentFetchError.message}`
+    );
+  }
+
+  if (!payment) {
+    return { found: false };
+  }
+
+  // If the order is already SUCCESS, only backfill attempts without overwriting top-level status metadata.
+  const nextMetadata =
+    payment.status === "SUCCESS"
+      ? mergeMetadata(payment.metadata, undefined, attempts)
+      : mergeMetadata(payment.metadata, latestStatusMetadata, attempts);
+
+  const { error: updateError } = await supabase
+    .from("payments")
+    .update({
+      metadata: nextMetadata,
+    })
+    .eq("id", payment.id);
+
+  if (updateError) {
+    throw new Error(
+      `Failed to sync Cashfree payment attempts: ${updateError.message}`
+    );
+  }
+
+  return {
+    found: true,
+    status: payment.status,
+  };
+}
+
 export type FinalizeCashfreeResult =
   | { found: false }
   | { found: true; amountMismatch: true; expectedPaise: number; receivedPaise: number }
@@ -187,8 +398,10 @@ export async function finalizeCashfreePayment(params: {
   outcome: "SUCCESS" | "FAILED";
   expectedAmountPaise?: number;
   providerMetadata?: Record<string, unknown>;
+  attempts?: CashfreeAttemptRecord[];
 }): Promise<FinalizeCashfreeResult> {
-  const { orderId, outcome, expectedAmountPaise, providerMetadata } = params;
+  const { orderId, outcome, expectedAmountPaise, providerMetadata, attempts } =
+    params;
   const supabase = getSupabaseAdmin();
 
   const { data: payment, error: paymentFetchError } = await supabase
@@ -236,6 +449,18 @@ export async function finalizeCashfreePayment(params: {
   }
 
   if (payment.status === "SUCCESS") {
+    if (attempts && attempts.length > 0) {
+      const enrichedMetadata = mergeMetadata(
+        payment.metadata,
+        undefined,
+        attempts
+      );
+      await supabase
+        .from("payments")
+        .update({ metadata: enrichedMetadata })
+        .eq("id", payment.id);
+    }
+
     return {
       found: true,
       alreadyFinalized: true,
@@ -252,7 +477,11 @@ export async function finalizeCashfreePayment(params: {
     };
   }
 
-  const mergedMetadata = mergeMetadata(payment.metadata, providerMetadata);
+  const mergedMetadata = mergeMetadata(
+    payment.metadata,
+    providerMetadata,
+    attempts
+  );
 
   if (outcome === "FAILED") {
     if (payment.status === "PENDING") {

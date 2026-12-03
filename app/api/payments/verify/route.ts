@@ -2,10 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { logger } from "@/lib/logger";
 import {
+  type CashfreeAttemptRecord,
   type CashfreePaymentAttempt,
   fetchCashfreeOrder,
   fetchCashfreeOrderPayments,
   finalizeCashfreePayment,
+  syncCashfreeAttempts,
+  toCashfreeAttemptRecord,
 } from "@/lib/payments";
 
 const VerifyBodySchema = z.object({
@@ -36,16 +39,36 @@ function pickLatestAttempt(
   })[0];
 }
 
+function mapAttemptRecords(
+  attempts: CashfreePaymentAttempt[]
+): CashfreeAttemptRecord[] {
+  return attempts
+    .map((attempt) => toCashfreeAttemptRecord(attempt))
+    .filter((record): record is CashfreeAttemptRecord => record !== null);
+}
+
+async function safeFetchOrderAttempts(
+  orderId: string
+): Promise<CashfreePaymentAttempt[]> {
+  try {
+    return await fetchCashfreeOrderPayments(orderId);
+  } catch {
+    return [];
+  }
+}
+
 async function finalizeSuccessAndRespond(params: {
   orderId: string;
   orderAmountPaise: number;
   metadata: Record<string, unknown>;
+  attempts?: CashfreeAttemptRecord[];
 }) {
   const result = await finalizeCashfreePayment({
     orderId: params.orderId,
     outcome: "SUCCESS",
     expectedAmountPaise: params.orderAmountPaise,
     providerMetadata: params.metadata,
+    attempts: params.attempts,
   });
 
   if (!result.found) {
@@ -99,21 +122,41 @@ export async function POST(request: NextRequest) {
     const order = await fetchCashfreeOrder(orderId);
 
     if (order.orderStatus === "PAID") {
+      const rawAttempts = await safeFetchOrderAttempts(orderId);
+      const attemptRecords = mapAttemptRecords(rawAttempts);
+      const successAttempt = rawAttempts.find(
+        (attempt) => attempt.paymentStatus === "SUCCESS"
+      );
+
       return finalizeSuccessAndRespond({
         orderId,
         orderAmountPaise: order.orderAmountPaise,
+        attempts: attemptRecords,
         metadata: {
           cf_order_id: order.cfOrderId,
           order_status: order.orderStatus,
+          ...(successAttempt?.cfPaymentId
+            ? { cf_payment_id: successAttempt.cfPaymentId }
+            : {}),
+          ...(successAttempt?.paymentGroup
+            ? { payment_group: successAttempt.paymentGroup }
+            : {}),
+          ...(successAttempt?.bankReference
+            ? { bank_reference: successAttempt.bankReference }
+            : {}),
           verified_via: "pg_fetch_order",
         },
       });
     }
 
     if (TERMINAL_FAILED_ORDER_STATUSES.has(order.orderStatus)) {
+      const rawAttempts = await safeFetchOrderAttempts(orderId);
+      const attemptRecords = mapAttemptRecords(rawAttempts);
+
       const failResult = await finalizeCashfreePayment({
         orderId,
         outcome: "FAILED",
+        attempts: attemptRecords,
         providerMetadata: {
           cf_order_id: order.cfOrderId,
           order_status: order.orderStatus,
@@ -141,13 +184,15 @@ export async function POST(request: NextRequest) {
     }
 
     // Order is still ACTIVE — inspect actual attempt payment_status to distinguish
-    // bank-pending vs failed vs user-dropped.
+    // bank-pending vs failed vs user-dropped while keeping the order row PENDING for retry.
     const attempts = await fetchCashfreeOrderPayments(orderId);
+    const attemptRecords = mapAttemptRecords(attempts);
     const successAttempt = attempts.find((a) => a.paymentStatus === "SUCCESS");
     if (successAttempt) {
       return finalizeSuccessAndRespond({
         orderId,
         orderAmountPaise: order.orderAmountPaise,
+        attempts: attemptRecords,
         metadata: {
           cf_order_id: order.cfOrderId,
           cf_payment_id: successAttempt.cfPaymentId,
@@ -162,6 +207,30 @@ export async function POST(request: NextRequest) {
     const latestAttempt = pickLatestAttempt(attempts);
     const latestStatus = latestAttempt?.paymentStatus ?? "USER_DROPPED";
 
+    const syncResult = await syncCashfreeAttempts({
+      orderId,
+      attempts: attemptRecords,
+      latestStatusMetadata: {
+        cf_order_id: order.cfOrderId,
+        order_status: order.orderStatus,
+        ...(latestAttempt?.cfPaymentId
+          ? { cf_payment_id: latestAttempt.cfPaymentId }
+          : {}),
+        payment_status: latestStatus,
+        ...(latestAttempt?.paymentGroup
+          ? { payment_group: latestAttempt.paymentGroup }
+          : {}),
+        verified_via: "pg_fetch_payments",
+      },
+    });
+
+    if (!syncResult.found) {
+      return NextResponse.json(
+        { error: "Payment order not found." },
+        { status: 404 }
+      );
+    }
+
     if (latestStatus === "PENDING") {
       return NextResponse.json(
         {
@@ -170,30 +239,9 @@ export async function POST(request: NextRequest) {
           paymentRef: orderId,
           orderStatus: order.orderStatus,
           message:
-            "Your UPI payment is awaiting bank confirmation. Cashfree will settle it automatically — wait a few seconds and click Recheck Status before paying again.",
+            "Your UPI payment is awaiting bank confirmation. Wait a few seconds and click Recheck Status, or retry with another UPI app on this same order.",
         },
         { status: 202 }
-      );
-    }
-
-    const attemptMetadata = {
-      cf_order_id: order.cfOrderId,
-      cf_payment_id: latestAttempt?.cfPaymentId || undefined,
-      payment_status: latestStatus,
-      payment_group: latestAttempt?.paymentGroup ?? undefined,
-      verified_via: "pg_fetch_payments",
-    };
-
-    const failResult = await finalizeCashfreePayment({
-      orderId,
-      outcome: "FAILED",
-      providerMetadata: attemptMetadata,
-    });
-
-    if (!failResult.found) {
-      return NextResponse.json(
-        { error: "Payment order not found." },
-        { status: 404 }
       );
     }
 

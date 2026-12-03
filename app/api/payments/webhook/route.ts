@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import {
+  type CashfreeAttemptRecord,
   finalizeCashfreePayment,
+  syncCashfreeAttempts,
   verifyCashfreeWebhookSignature,
 } from "@/lib/payments";
 
@@ -19,6 +21,7 @@ interface CashfreeWebhookPayload {
       payment_status?: string;
       payment_group?: string;
       payment_amount?: number;
+      payment_time?: string;
       bank_reference?: string | null;
     };
     error_details?: {
@@ -76,6 +79,28 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ received: true }, { status: 200 });
   }
 
+  const attemptRecord: CashfreeAttemptRecord | null = payment?.cf_payment_id
+    ? {
+        cf_payment_id: String(payment.cf_payment_id),
+        status:
+          payment.payment_status ??
+          (eventType === "PAYMENT_USER_DROPPED_WEBHOOK"
+            ? "USER_DROPPED"
+            : eventType === "PAYMENT_FAILED_WEBHOOK"
+              ? "FAILED"
+              : "UNKNOWN"),
+        ...(payment.payment_group
+          ? { payment_group: payment.payment_group }
+          : {}),
+        ...(payment.bank_reference
+          ? { bank_reference: payment.bank_reference }
+          : {}),
+        updated_at:
+          payment.payment_time ?? payload.event_time ?? new Date().toISOString(),
+      }
+    : null;
+  const attempts = attemptRecord ? [attemptRecord] : [];
+
   try {
     if (
       eventType === "PAYMENT_SUCCESS_WEBHOOK" &&
@@ -90,6 +115,7 @@ export async function POST(request: NextRequest) {
         orderId,
         outcome: "SUCCESS",
         expectedAmountPaise,
+        attempts,
         providerMetadata: {
           cf_payment_id: payment.cf_payment_id
             ? String(payment.cf_payment_id)
@@ -124,17 +150,45 @@ export async function POST(request: NextRequest) {
     }
 
     if (
+      eventType === "PAYMENT_SUCCESS_WEBHOOK" &&
+      payment?.payment_status === "PENDING"
+    ) {
+      await syncCashfreeAttempts({
+        orderId,
+        attempts,
+        latestStatusMetadata: {
+          cf_payment_id: payment.cf_payment_id
+            ? String(payment.cf_payment_id)
+            : undefined,
+          payment_status: payment.payment_status,
+          payment_group: payment.payment_group,
+          webhook_event_type: eventType,
+          webhook_idempotency_key: idempotencyKey ?? undefined,
+          verified_via: "webhook",
+        },
+      });
+
+      return NextResponse.json({ received: true }, { status: 200 });
+    }
+
+    if (
       eventType === "PAYMENT_FAILED_WEBHOOK" ||
       eventType === "PAYMENT_USER_DROPPED_WEBHOOK"
     ) {
-      await finalizeCashfreePayment({
+      // A failed or user-dropped attempt does NOT expire the Cashfree order itself;
+      // record the attempt history while keeping the order row PENDING so retries reuse order_id.
+      await syncCashfreeAttempts({
         orderId,
-        outcome: "FAILED",
-        providerMetadata: {
+        attempts,
+        latestStatusMetadata: {
           cf_payment_id: payment?.cf_payment_id
             ? String(payment.cf_payment_id)
             : undefined,
-          payment_status: payment?.payment_status,
+          payment_status:
+            payment?.payment_status ??
+            (eventType === "PAYMENT_USER_DROPPED_WEBHOOK"
+              ? "USER_DROPPED"
+              : "FAILED"),
           payment_group: payment?.payment_group,
           error_code: payload.data?.error_details?.error_code,
           webhook_event_type: eventType,
