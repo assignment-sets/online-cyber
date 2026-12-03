@@ -49,6 +49,7 @@ import {
   extractApiError,
   formatDateTime,
   formatPaiseToInr,
+  getEffectivePaymentStatus,
   getSnapshotMeta,
   type PaymentWithRequest,
 } from "./admin-types";
@@ -335,7 +336,9 @@ export function PaymentsTab() {
                       {formatPaiseToInr(payment.amount_paise)}
                     </TableCell>
                     <TableCell>
-                      <PaymentStatusBadge status={payment.status} />
+                      <PaymentStatusBadge
+                        status={getEffectivePaymentStatus(payment)}
+                      />
                     </TableCell>
                     <TableCell className="text-xs tabular-nums">
                       {req ? (

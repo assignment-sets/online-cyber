@@ -177,6 +177,32 @@ export function getPaymentStatusBadge(status: string): {
 }
 
 /**
+ * Resolves the most specific display status for a payment row (e.g. surfacing
+ * "USER_DROPPED" or "CANCELLED" from metadata when the row status is FAILED).
+ */
+export function getEffectivePaymentStatus(
+  payment: Pick<PaymentRecord, "status" | "metadata">
+): string {
+  if (payment.status === "SUCCESS") {
+    return "SUCCESS";
+  }
+
+  if (
+    payment.metadata &&
+    typeof payment.metadata === "object" &&
+    !Array.isArray(payment.metadata)
+  ) {
+    const rawMetaStatus = (payment.metadata as Record<string, unknown>)
+      .payment_status;
+    if (typeof rawMetaStatus === "string" && rawMetaStatus.trim()) {
+      return rawMetaStatus.trim();
+    }
+  }
+
+  return payment.status;
+}
+
+/**
  * Extracts a clear user-facing error message from an admin JSON error payload.
  */
 export function extractApiError(payload: unknown, fallback: string): string {

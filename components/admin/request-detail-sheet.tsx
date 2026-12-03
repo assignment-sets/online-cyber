@@ -54,6 +54,7 @@ import {
   extractApiError,
   formatDateTime,
   formatPaiseToInr,
+  getEffectivePaymentStatus,
   getPaymentStatusBadge,
   getRequestStatusBadge,
   getSnapshotMeta,
@@ -1027,7 +1028,9 @@ export function RequestDetailSheet({
                   ) : (
                     <div className="flex flex-col gap-2">
                       {detail.payments.map((payment) => {
-                        const badge = getPaymentStatusBadge(payment.status);
+                        const badge = getPaymentStatusBadge(
+                          getEffectivePaymentStatus(payment)
+                        );
                         const attempts = parsePaymentAttempts(payment.metadata);
                         return (
                           <div
