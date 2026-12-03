@@ -3,21 +3,21 @@
 import Link from "next/link";
 import {
   AlertCircleIcon,
-  CheckCircle2Icon,
   CheckIcon,
+  ChevronDownIcon,
   ClockIcon,
   CreditCardIcon,
   DownloadIcon,
   FileTextIcon,
   MapPinIcon,
   PackageIcon,
+  PhoneIcon,
   XCircleIcon,
 } from "lucide-react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { formatPaiseToInr } from "@/lib/domain/service-schema";
 import { cn } from "@/lib/utils";
-import { formatBytes } from "./format";
+import { formatBytes, toTelHref } from "./format";
 import type { DeliverableItem, WorkRequestStatus } from "./token-tracker";
 
 interface TokenStatusPanelProps {
@@ -49,10 +49,7 @@ function LifecycleProgressBar({ status }: { status: WorkRequestStatus }) {
   ];
 
   return (
-    <ol
-      aria-label="Request progress"
-      className="grid grid-cols-3 py-1"
-    >
+    <ol aria-label="Request progress" className="grid grid-cols-3 py-1">
       {steps.map((step, index) => {
         const isDone = index < activeStep || (activeStep === 2 && index === 2);
         const isCurrent = index === activeStep && activeStep < 2;
@@ -69,7 +66,7 @@ function LifecycleProgressBar({ status }: { status: WorkRequestStatus }) {
               <span
                 aria-hidden="true"
                 className={cn(
-                  "absolute top-3 right-1/2 left-0 h-0.5 -translate-y-1/2 transition-colors",
+                  "absolute top-3 right-1/2 left-0 h-0.5 -translate-y-1/2 transition-colors duration-200",
                   leftTrackDone ? "bg-success" : "bg-border"
                 )}
               />
@@ -79,7 +76,7 @@ function LifecycleProgressBar({ status }: { status: WorkRequestStatus }) {
               <span
                 aria-hidden="true"
                 className={cn(
-                  "absolute top-3 right-0 left-1/2 h-0.5 -translate-y-1/2 transition-colors",
+                  "absolute top-3 right-0 left-1/2 h-0.5 -translate-y-1/2 transition-colors duration-200",
                   rightTrackDone ? "bg-success" : "bg-border"
                 )}
               />
@@ -97,9 +94,7 @@ function LifecycleProgressBar({ status }: { status: WorkRequestStatus }) {
                 aria-hidden="true"
                 className={cn(
                   "relative z-10 flex size-6 items-center justify-center rounded-full bg-background ring-2",
-                  status === "IN_PROGRESS"
-                    ? "ring-info"
-                    : "ring-warning"
+                  status === "IN_PROGRESS" ? "ring-info" : "ring-warning"
                 )}
               >
                 <span
@@ -135,9 +130,64 @@ function LifecycleProgressBar({ status }: { status: WorkRequestStatus }) {
   );
 }
 
+function RetentionDisclosure({
+  title,
+  detail,
+  tone = "muted",
+}: {
+  title: string;
+  detail: string;
+  tone?: "muted" | "warning" | "destructive";
+}) {
+  return (
+    <details
+      className={cn(
+        "group rounded-lg px-3.5 py-2.5 text-sm",
+        tone === "destructive"
+          ? "bg-destructive/6 text-destructive"
+          : tone === "warning"
+            ? "bg-warning/8 text-foreground"
+            : "bg-muted/45 text-muted-foreground"
+      )}
+    >
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-md font-medium select-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+        <span className="inline-flex items-center gap-2">
+          <AlertCircleIcon
+            className={cn(
+              "size-4 shrink-0",
+              tone === "destructive"
+                ? "text-destructive"
+                : tone === "warning"
+                  ? "text-warning"
+                  : "text-muted-foreground"
+            )}
+            aria-hidden="true"
+          />
+          <span>{title}</span>
+        </span>
+        <ChevronDownIcon
+          className="size-4 shrink-0 opacity-70 motion-safe:transition-transform motion-safe:duration-200 group-open:rotate-180"
+          aria-hidden="true"
+        />
+      </summary>
+      <p
+        className={cn(
+          "pt-2 pl-6 text-sm text-pretty",
+          tone === "destructive"
+            ? "text-destructive/90"
+            : "text-muted-foreground"
+        )}
+      >
+        {detail}
+      </p>
+    </details>
+  );
+}
+
 /**
- * Connected milestone stepper, calm status notes, intent-colored actionable alerts,
- * deliverables list, and pickup instructions.
+ * Calm milestone stepper and focused status outcome panel.
+ * Prioritizes the single next action (pickup, download, pay, or resubmit)
+ * while tucking secondary retention notes into progressive disclosures.
  */
 export function TokenStatusPanel({
   token,
@@ -161,146 +211,145 @@ export function TokenStatusPanel({
       : "Deliverables and uploaded files are automatically purged 14 days after completion. Your token and payment records remain available.";
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       <LifecycleProgressBar status={status} />
 
       {status === "CANCELED" ? (
-        <Alert variant="destructive">
-          <XCircleIcon aria-hidden="true" />
-          <AlertTitle>Request Canceled</AlertTitle>
-          <AlertDescription className="flex flex-col gap-2">
-            <p>
-              <span className="font-semibold">Reason: </span>
-              {cancellationReason?.trim() ||
-                "No cancellation reason was provided."}
-            </p>
-            <p>
-              Contact the shop{shopPhone ? ` at ${shopPhone}` : ""} or submit a
-              new request with updated files.
-            </p>
-            <div>
-              <Link
-                href="/"
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-xl bg-destructive/6 p-4 text-sm"
+        >
+          <div className="flex items-start gap-2.5">
+            <XCircleIcon
+              className="mt-0.5 size-4 shrink-0 text-destructive"
+              aria-hidden="true"
+            />
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className="font-medium text-destructive">Request Canceled</p>
+              <p className="text-pretty text-foreground">
+                {cancellationReason?.trim() || "No reason provided."}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pl-6">
+            <Link
+              href="/"
+              className={cn(
+                buttonVariants({ variant: "outline", size: "sm" }),
+                "h-10 w-full sm:h-9 sm:w-auto"
+              )}
+            >
+              Submit a New Request
+            </Link>
+            {shopPhone ? (
+              <a
+                href={toTelHref(shopPhone)}
                 className={cn(
-                  buttonVariants({ variant: "outline", size: "sm" }),
-                  "h-11 w-full sm:h-9 sm:w-auto"
+                  buttonVariants({ variant: "ghost", size: "sm" }),
+                  "h-10 w-full text-muted-foreground sm:h-9 sm:w-auto"
                 )}
               >
-                Submit a New Request
-              </Link>
-            </div>
-          </AlertDescription>
-        </Alert>
+                <PhoneIcon data-icon="inline-start" aria-hidden="true" />
+                Call shop
+              </a>
+            ) : null}
+          </div>
+        </div>
       ) : null}
 
       {status === "PENDING" ? (
-        <output className="flex items-start gap-2.5 rounded-lg bg-muted/50 px-3.5 py-2.5 text-sm">
+        <output className="flex items-center gap-2.5 rounded-xl bg-muted/45 px-4 py-3 text-sm">
           <ClockIcon
-            className="mt-0.5 size-4 shrink-0 text-warning"
+            className="size-4 shrink-0 text-warning"
             aria-hidden="true"
           />
-          <span className="flex flex-col gap-0.5">
-            <span className="font-medium text-foreground">
-              Queued for Processing
-            </span>
-            <span className="text-muted-foreground">
-              {submittedWhileClosed
-                ? "Submitted while closed. Staff will pick this up once the shop reopens."
-                : "Your request is in the queue and will be started shortly."}
-            </span>
+          <span className="text-foreground">
+            {submittedWhileClosed
+              ? "In after-hours queue. Starts when shop opens."
+              : "In queue. Staff will start shortly."}
           </span>
         </output>
       ) : null}
 
       {status === "IN_PROGRESS" ? (
-        <output className="flex items-start gap-2.5 rounded-lg bg-muted/50 px-3.5 py-2.5 text-sm">
-          <ClockIcon
-            className="mt-0.5 size-4 shrink-0 text-info"
-            aria-hidden="true"
-          />
-          <span className="flex flex-col gap-0.5">
-            <span className="font-medium text-foreground">
-              Work in Progress
-            </span>
-            <span className="text-muted-foreground">
-              Staff is actively working on your request. Check back soon.
-            </span>
-          </span>
+        <output className="flex items-center gap-2.5 rounded-xl bg-muted/45 px-4 py-3 text-sm">
+          <ClockIcon className="size-4 shrink-0 text-info" aria-hidden="true" />
+          <span className="text-foreground">Staff is working on this now.</span>
         </output>
       ) : null}
 
       {status === "COMPLETED" && balanceDuePaise > 0 ? (
-        <Alert variant="success">
-          <CheckCircle2Icon aria-hidden="true" />
-          <AlertTitle>Work Completed — Balance Payment Required</AlertTitle>
-          <AlertDescription className="flex flex-col gap-3">
-            <p>
-              Your order is ready. Pay the remaining{" "}
-              <span className="font-semibold text-foreground tabular-nums">
-                {formatPaiseToInr(balanceDuePaise)}
-              </span>{" "}
-              to unlock{" "}
-              {isCollectibleOnline
-                ? "your downloadable files"
-                : "physical pickup instructions"}
-              .
-            </p>
-            <div>
-              <Button
-                type="button"
-                variant="success"
-                size="lg"
-                onClick={onOpenCheckout}
-                className="h-11 w-full sm:w-auto"
-              >
-                <CreditCardIcon data-icon="inline-start" aria-hidden="true" />
-                {`Pay Remaining Balance (${formatPaiseToInr(balanceDuePaise)})`}
-              </Button>
+        <div
+          role="alert"
+          className="flex flex-col gap-3.5 rounded-xl bg-success/8 p-4 text-sm"
+        >
+          <div className="flex items-baseline justify-between gap-3">
+            <div className="flex flex-col gap-0.5">
+              <p className="font-medium text-foreground">
+                Balance Payment Required
+              </p>
+              <p className="text-muted-foreground">
+                {isCollectibleOnline
+                  ? "Pay to unlock downloads."
+                  : "Pay to view pickup details."}
+              </p>
             </div>
-          </AlertDescription>
-        </Alert>
+            <span className="font-heading text-lg font-semibold text-foreground tabular-nums">
+              {formatPaiseToInr(balanceDuePaise)}
+            </span>
+          </div>
+
+          <Button
+            type="button"
+            variant="success"
+            size="lg"
+            onClick={onOpenCheckout}
+            className="h-11 w-full sm:w-auto sm:self-start"
+          >
+            <CreditCardIcon data-icon="inline-start" aria-hidden="true" />
+            {`Pay Remaining Balance (${formatPaiseToInr(balanceDuePaise)})`}
+          </Button>
+        </div>
       ) : null}
 
-      {status === "COMPLETED" &&
-      balanceDuePaise === 0 &&
-      isCollectibleOnline ? (
-        <div className="flex flex-col gap-4">
-          <Alert variant="success">
-            <CheckCircle2Icon aria-hidden="true" />
-            <AlertTitle>Completed &amp; Paid in Full</AlertTitle>
-            <AlertDescription>
-              Your files are unlocked below and retained for 14 days.
-            </AlertDescription>
-          </Alert>
-
+      {isCompletedOnlinePaid ? (
+        <div className="flex flex-col gap-3">
           {filesPurgedAt !== null ? (
-            <Alert variant="destructive">
-              <AlertCircleIcon aria-hidden="true" />
-              <AlertTitle>Deliverable Files Purged</AlertTitle>
-              <AlertDescription>{purgedRetentionCopy}</AlertDescription>
-            </Alert>
+            <RetentionDisclosure
+              title="Deliverable files expired"
+              detail={purgedRetentionCopy}
+              tone="destructive"
+            />
           ) : deliverables.length === 0 ? (
-            <Alert variant="warning">
-              <AlertCircleIcon aria-hidden="true" />
-              <AlertTitle>No Deliverable Files Attached</AlertTitle>
-              <AlertDescription>
-                No downloadable output files were found. Contact the shop for
-                assistance.
-              </AlertDescription>
-            </Alert>
+            <div
+              role="alert"
+              className="flex items-center gap-2.5 rounded-xl bg-warning/8 px-4 py-3 text-sm text-foreground"
+            >
+              <AlertCircleIcon
+                className="size-4 shrink-0 text-warning"
+                aria-hidden="true"
+              />
+              <span>No files attached yet. Contact the shop for help.</span>
+            </div>
           ) : (
-            <div className="flex flex-col gap-2">
-              <h2 className="font-heading text-sm font-semibold text-foreground tabular-nums">
-                Downloadable Files ({deliverables.length})
-              </h2>
-              <ul className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <h2 className="font-heading text-sm font-medium text-foreground tabular-nums">
+                  Files ready ({deliverables.length})
+                </h2>
+                <span className="text-xs text-muted-foreground">
+                  Available for 14 days
+                </span>
+              </div>
+              <ul className="divide-y rounded-xl bg-muted/35">
                 {deliverables.map((file) => (
                   <li
                     key={file.id}
-                    className="flex flex-col justify-between gap-3 rounded-lg border bg-card p-3 sm:flex-row sm:items-center"
+                    className="flex flex-col justify-between gap-3 p-3 sm:flex-row sm:items-center"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-success/10 text-success">
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-success/12 text-success">
                         <FileTextIcon className="size-4" aria-hidden="true" />
                       </span>
                       <div className="flex min-w-0 flex-col">
@@ -320,7 +369,7 @@ export function TokenStatusPanel({
                       rel="noopener noreferrer"
                       className={cn(
                         buttonVariants({ variant: "success", size: "sm" }),
-                        "h-11 w-full sm:h-9 sm:w-auto"
+                        "h-10 w-full shrink-0 sm:h-9 sm:w-auto"
                       )}
                     >
                       <DownloadIcon
@@ -340,39 +389,44 @@ export function TokenStatusPanel({
       {status === "COMPLETED" &&
       balanceDuePaise === 0 &&
       !isCollectibleOnline ? (
-        <Alert variant="success">
-          <PackageIcon aria-hidden="true" />
-          <AlertTitle>Ready for Physical Pickup</AlertTitle>
-          <AlertDescription className="flex flex-col gap-1.5">
-            <p>
-              Completed and paid in full. Show your Work Token{" "}
-              <span
-                translate="no"
-                className="font-mono font-semibold text-foreground"
-              >
-                {token}
-              </span>{" "}
-              at the counter to collect your items.
+        <output className="flex flex-col gap-2.5 rounded-xl bg-success/8 p-4 text-sm">
+          <div className="flex items-center gap-2 font-medium text-foreground">
+            <PackageIcon
+              className="size-4 shrink-0 text-success"
+              aria-hidden="true"
+            />
+            <span>Ready for Physical Pickup</span>
+          </div>
+
+          {shopAddress ? (
+            <p className="flex items-start gap-2 pl-6 text-foreground">
+              <MapPinIcon
+                className="mt-0.5 size-4 shrink-0 text-success"
+                aria-hidden="true"
+              />
+              <span className="text-pretty">{shopAddress}</span>
             </p>
-            {shopAddress ? (
-              <p className="flex items-start gap-1.5 text-foreground">
-                <MapPinIcon
-                  className="mt-0.5 size-4 shrink-0 text-success"
-                  aria-hidden="true"
-                />
-                <span>{shopAddress}</span>
-              </p>
-            ) : null}
-          </AlertDescription>
-        </Alert>
+          ) : null}
+
+          <p className="pl-6 text-muted-foreground">
+            Show{" "}
+            <span
+              translate="no"
+              className="font-mono font-medium text-foreground"
+            >
+              {token}
+            </span>{" "}
+            at the counter.
+          </p>
+        </output>
       ) : null}
 
       {filesPurgedAt !== null && !isCompletedOnlinePaid ? (
-        <Alert variant="warning">
-          <AlertCircleIcon aria-hidden="true" />
-          <AlertTitle>Uploaded Files Purged</AlertTitle>
-          <AlertDescription>{purgedRetentionCopy}</AlertDescription>
-        </Alert>
+        <RetentionDisclosure
+          title="Uploaded files purged"
+          detail={purgedRetentionCopy}
+          tone="warning"
+        />
       ) : null}
     </div>
   );

@@ -860,7 +860,7 @@ describe("Storefront Phase 3B UI", () => {
 
       await waitFor(() => {
         expect(
-          screen.getByText(/Work Completed — Balance Payment Required/i)
+          screen.getByText(/Balance Payment Required/i)
         ).toBeInTheDocument();
       });
 

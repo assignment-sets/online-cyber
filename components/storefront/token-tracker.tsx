@@ -5,25 +5,18 @@ import Link from "next/link";
 import {
   ArrowLeftIcon,
   CheckIcon,
+  ChevronDownIcon,
   CopyIcon,
   RefreshCwIcon,
   SearchXIcon,
 } from "lucide-react";
 import { toast } from "sonner";
-import { PaymentSummaryStrip } from "@/components/shared/payment-summary-strip";
 import {
   getFulfillmentMeta,
   RequestStatusBadge,
 } from "@/components/shared/status-badges";
 import { Button, buttonVariants } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import {
   Empty,
   EmptyContent,
@@ -34,6 +27,7 @@ import {
 } from "@/components/ui/empty";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { formatPaiseToInr } from "@/lib/domain/service-schema";
 import { cn } from "@/lib/utils";
 import { formatTimestamp } from "./format";
 import { MockCheckoutDialog } from "./mock-checkout-dialog";
@@ -80,9 +74,101 @@ interface TokenTrackerProps {
   shopPhone?: string;
 }
 
+function ReceiptRows({
+  totalAmountPaise,
+  amountPaidPaise,
+  balanceDuePaise,
+}: {
+  totalAmountPaise: number;
+  amountPaidPaise: number;
+  balanceDuePaise: number;
+}) {
+  const isPaid = amountPaidPaise > 0;
+  const hasBalanceDue = balanceDuePaise > 0;
+  const isSettled = !hasBalanceDue && totalAmountPaise > 0;
+
+  return (
+    <dl className="flex flex-col gap-2 text-sm tabular-nums">
+      <div className="flex items-center justify-between gap-3">
+        <dt className="text-muted-foreground">Total</dt>
+        <dd className="font-medium text-foreground">
+          {formatPaiseToInr(totalAmountPaise)}
+        </dd>
+      </div>
+      <div className="flex items-center justify-between gap-3">
+        <dt className="text-muted-foreground">Paid</dt>
+        <dd
+          className={cn(
+            "font-medium",
+            isPaid ? "text-success" : "text-foreground"
+          )}
+        >
+          {formatPaiseToInr(amountPaidPaise)}
+        </dd>
+      </div>
+      <div className="flex items-center justify-between gap-3">
+        <dt className="text-muted-foreground">Balance</dt>
+        <dd
+          className={cn(
+            "font-medium",
+            hasBalanceDue
+              ? "text-warning"
+              : isSettled
+                ? "text-success"
+                : "text-foreground"
+          )}
+        >
+          {formatPaiseToInr(balanceDuePaise)}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+function TimelineRows({
+  createdAt,
+  updatedAt,
+  terminalAt,
+  status,
+}: {
+  createdAt: string;
+  updatedAt: string;
+  terminalAt: string | null;
+  status: WorkRequestStatus;
+}) {
+  const submittedLabel = formatTimestamp(createdAt);
+  const updatedLabel = formatTimestamp(updatedAt);
+  const terminalLabel = terminalAt ? formatTimestamp(terminalAt) : null;
+  const showUpdated = !terminalLabel && updatedLabel !== submittedLabel;
+
+  return (
+    <dl className="flex flex-col gap-2 text-sm tabular-nums">
+      <div className="flex items-center justify-between gap-3">
+        <dt className="text-muted-foreground">Submitted</dt>
+        <dd className="text-right text-foreground">{submittedLabel}</dd>
+      </div>
+      {showUpdated ? (
+        <div className="flex items-center justify-between gap-3">
+          <dt className="text-muted-foreground">Updated</dt>
+          <dd className="text-right text-foreground">{updatedLabel}</dd>
+        </div>
+      ) : null}
+      {terminalLabel ? (
+        <div className="flex items-center justify-between gap-3">
+          <dt className="text-muted-foreground">
+            {status === "COMPLETED" ? "Completed" : "Closed"}
+          </dt>
+          <dd className="text-right text-foreground">{terminalLabel}</dd>
+        </div>
+      ) : null}
+    </dl>
+  );
+}
+
 /**
- * Interactive Work Token status tracker supporting balance checkout,
- * online deliverable downloads, physical pickup instructions, and cancellation reasons.
+ * Interactive Work Token status tracker with calm progressive disclosure.
+ * Mobile uses a single ticket card with expandable receipt and activity details;
+ * desktop pairs the primary status ticket with a compact receipt rail.
  */
 export function TokenTracker({
   initialToken,
@@ -222,7 +308,7 @@ export function TokenTracker({
     try {
       await navigator.clipboard.writeText(tokenText);
       setCopiedToken(true);
-      toast.success("Work Token copied!");
+      toast.success("Work Token copied");
       window.setTimeout(() => setCopiedToken(false), 2500);
     } catch {
       toast.error("Could not copy token automatically.");
@@ -234,18 +320,23 @@ export function TokenTracker({
       <output
         aria-live="polite"
         aria-label="Loading token details"
-        className="mx-auto flex w-full max-w-2xl flex-col gap-4"
+        className="mx-auto flex w-full max-w-3xl flex-col gap-4"
       >
-        <Skeleton className="h-28 w-full rounded-xl" />
-        <Skeleton className="h-44 w-full rounded-xl" />
-        <Skeleton className="h-36 w-full rounded-xl" />
+        <div className="flex items-center justify-between">
+          <Skeleton className="h-8 w-36" />
+          <Skeleton className="h-8 w-24" />
+        </div>
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_17.5rem]">
+          <Skeleton className="h-72 w-full rounded-xl" />
+          <Skeleton className="hidden h-44 w-full rounded-xl lg:block" />
+        </div>
       </output>
     );
   }
 
   if (errorState || !data) {
     return (
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
+      <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
         <Card>
           <CardContent className="pt-4">
             <Empty>
@@ -255,12 +346,11 @@ export function TokenTracker({
                 </EmptyMedia>
                 <EmptyTitle>
                   {errorState?.notFound
-                    ? `Work Token "${normalizedToken || "—"}" Not Found`
-                    : "Unable to Load Work Token"}
+                    ? `Token "${normalizedToken || "-"}" not found`
+                    : "Unable to load token"}
                 </EmptyTitle>
                 <EmptyDescription>
-                  {errorState?.message ??
-                    "Check your token code for typos or try again."}
+                  {errorState?.message ?? "Check your token code and try again."}
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent className="w-full max-w-md">
@@ -276,7 +366,7 @@ export function TokenTracker({
                     className="h-11 w-full sm:h-10 sm:w-auto"
                   >
                     <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
-                    Retry Lookup
+                    Retry
                   </Button>
                 ) : null}
               </EmptyContent>
@@ -289,129 +379,194 @@ export function TokenTracker({
 
   const fulfillment = getFulfillmentMeta(data.isCollectibleOnline);
   const FulfillmentIcon = fulfillment.icon;
-  const submittedLabel = formatTimestamp(data.createdAt);
-  const updatedLabel = formatTimestamp(data.updatedAt);
-  const showUpdated = updatedLabel !== submittedLabel;
+  const hasBalanceDue = data.balanceDuePaise > 0;
+  const isSettled = !hasBalanceDue && data.totalAmountPaise > 0;
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+      <div className="flex items-center justify-between gap-2">
         <Link
           href="/track"
           className={cn(
             buttonVariants({ variant: "ghost", size: "sm" }),
-            "-ml-2 h-10"
+            "-ml-2 h-10 text-muted-foreground hover:text-foreground"
           )}
         >
           <ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
-          Check Another Token
+          Another token
         </Link>
 
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className="-mr-2 h-10"
+          className="-mr-2 h-10 text-muted-foreground hover:text-foreground"
           disabled={isRefreshing}
           onClick={() => void loadTokenDetails({ silent: true })}
         >
           <RefreshCwIcon
             data-icon="inline-start"
-            className={cn(isRefreshing ? "animate-spin" : "")}
+            className={cn(isRefreshing ? "motion-safe:animate-spin" : "")}
             aria-hidden="true"
           />
           Refresh
         </Button>
       </div>
 
-      <Card>
-        <CardHeader className="gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => void handleCopyToken(data.token)}
-              aria-label={`Copy token ${data.token}`}
-              className="-ml-2 h-10 gap-2 px-2 font-mono text-sm font-semibold tracking-wider text-muted-foreground hover:text-foreground"
-            >
-              <span translate="no">{data.token}</span>
-              {copiedToken ? (
-                <CheckIcon className="text-success" aria-hidden="true" />
-              ) : (
-                <CopyIcon aria-hidden="true" />
-              )}
-            </Button>
-            <span className="sr-only" aria-live="polite">
-              {copiedToken
-                ? `Work Token ${data.token} copied to clipboard.`
-                : ""}
-            </span>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_17.5rem] lg:items-start">
+        <section
+          aria-label="Request status"
+          className="flex flex-col rounded-xl bg-card ring-1 ring-foreground/10"
+        >
+          <div className="flex flex-col gap-2.5 p-5 sm:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <h1 className="font-heading text-xl font-semibold tracking-tight text-balance text-foreground sm:text-2xl">
+                {data.serviceName}
+              </h1>
+              <RequestStatusBadge status={data.status} className="mt-0.5 shrink-0" />
+            </div>
 
-            <RequestStatusBadge status={data.status} />
-          </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => void handleCopyToken(data.token)}
+                aria-label={`Copy token ${data.token}`}
+                className="-ml-2 h-8 gap-1.5 px-2 font-mono text-sm font-medium tracking-wide text-foreground"
+              >
+                <span translate="no">{data.token}</span>
+                {copiedToken ? (
+                  <CheckIcon className="text-success" aria-hidden="true" />
+                ) : (
+                  <CopyIcon className="text-muted-foreground" aria-hidden="true" />
+                )}
+              </Button>
+              <span className="sr-only" aria-live="polite">
+                {copiedToken
+                  ? `Work Token ${data.token} copied to clipboard.`
+                  : ""}
+              </span>
 
-          <div className="flex flex-col gap-1.5">
-            <CardTitle className="text-xl text-balance">
-              <h1>{data.serviceName}</h1>
-            </CardTitle>
-            <CardDescription className="flex flex-col gap-1 tabular-nums sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-2">
+              <span aria-hidden="true" className="text-border">
+                /
+              </span>
+
               <span className="inline-flex items-center gap-1.5">
                 <FulfillmentIcon className="size-3.5 shrink-0" aria-hidden="true" />
                 <span>{fulfillment.label}</span>
               </span>
-              <span aria-hidden="true" className="hidden sm:inline">
-                ·
-              </span>
-              <span>Submitted {submittedLabel}</span>
-              {showUpdated ? (
-                <>
-                  <span aria-hidden="true" className="hidden sm:inline">
-                    ·
-                  </span>
-                  <span>Updated {updatedLabel}</span>
-                </>
-              ) : null}
-            </CardDescription>
+            </div>
           </div>
-        </CardHeader>
-
-        <CardContent className="flex flex-col gap-5">
-          <TokenStatusPanel
-            token={data.token}
-            status={data.status}
-            isCollectibleOnline={data.isCollectibleOnline}
-            submittedWhileClosed={data.submittedWhileClosed}
-            balanceDuePaise={data.balanceDuePaise}
-            cancellationReason={data.cancellationReason}
-            filesPurgedAt={data.filesPurgedAt}
-            deliverables={data.deliverables}
-            shopAddress={shopAddress}
-            shopPhone={shopPhone}
-            onOpenCheckout={() => setCheckoutOpen(true)}
-          />
 
           <Separator />
 
+          <div className="p-5 sm:p-6">
+            <TokenStatusPanel
+              token={data.token}
+              status={data.status}
+              isCollectibleOnline={data.isCollectibleOnline}
+              submittedWhileClosed={data.submittedWhileClosed}
+              balanceDuePaise={data.balanceDuePaise}
+              cancellationReason={data.cancellationReason}
+              filesPurgedAt={data.filesPurgedAt}
+              deliverables={data.deliverables}
+              shopAddress={shopAddress}
+              shopPhone={shopPhone}
+              onOpenCheckout={() => setCheckoutOpen(true)}
+            />
+          </div>
+
+          <div className="lg:hidden">
+            <Separator />
+            <details className="group">
+              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-b-xl px-5 py-3 text-sm select-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none [&::-webkit-details-marker]:hidden sm:px-6">
+                <span className="flex items-center gap-2 tabular-nums">
+                  <span
+                    className={cn(
+                      "font-medium",
+                      hasBalanceDue
+                        ? "text-warning"
+                        : isSettled
+                          ? "text-success"
+                          : "text-foreground"
+                    )}
+                  >
+                    {hasBalanceDue
+                      ? `${formatPaiseToInr(data.balanceDuePaise)} due`
+                      : isSettled
+                        ? `Paid ${formatPaiseToInr(data.amountPaidPaise)}`
+                        : formatPaiseToInr(data.totalAmountPaise)}
+                  </span>
+                  {hasBalanceDue && data.amountPaidPaise > 0 ? (
+                    <span className="text-muted-foreground">
+                      of {formatPaiseToInr(data.totalAmountPaise)}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="inline-flex items-center gap-1 text-muted-foreground">
+                  <span>Receipt &amp; details</span>
+                  <ChevronDownIcon
+                    className="size-4 motion-safe:transition-transform motion-safe:duration-200 group-open:rotate-180"
+                    aria-hidden="true"
+                  />
+                </span>
+              </summary>
+
+              <div className="flex flex-col gap-4 border-t bg-muted/20 px-5 py-4 sm:px-6">
+                <ReceiptRows
+                  totalAmountPaise={data.totalAmountPaise}
+                  amountPaidPaise={data.amountPaidPaise}
+                  balanceDuePaise={data.balanceDuePaise}
+                />
+                <Separator />
+                <TimelineRows
+                  createdAt={data.createdAt}
+                  updatedAt={data.updatedAt}
+                  terminalAt={data.terminalAt}
+                  status={data.status}
+                />
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <aside
+          aria-label="Receipt and activity"
+          className="hidden flex-col gap-4 rounded-xl bg-card p-5 ring-1 ring-foreground/10 lg:flex"
+        >
           <div className="flex flex-col gap-3">
             <h2 className="font-heading text-sm font-medium text-foreground">
-              Payment Summary
+              Payment
             </h2>
-            <PaymentSummaryStrip
+            <ReceiptRows
               totalAmountPaise={data.totalAmountPaise}
               amountPaidPaise={data.amountPaidPaise}
               balanceDuePaise={data.balanceDuePaise}
             />
           </div>
-        </CardContent>
 
-        {data.terminalAt ? (
-          <CardFooter className="text-xs text-muted-foreground tabular-nums">
-            {data.status === "COMPLETED" ? "Completed" : "Closed"} on{" "}
-            {formatTimestamp(data.terminalAt)}
-          </CardFooter>
-        ) : null}
-      </Card>
+          <Separator />
+
+          <details className="group">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-md text-sm font-medium text-muted-foreground select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+              <span>Activity timeline</span>
+              <ChevronDownIcon
+                className="size-4 motion-safe:transition-transform motion-safe:duration-200 group-open:rotate-180"
+                aria-hidden="true"
+              />
+            </summary>
+            <div className="pt-3">
+              <TimelineRows
+                createdAt={data.createdAt}
+                updatedAt={data.updatedAt}
+                terminalAt={data.terminalAt}
+                status={data.status}
+              />
+            </div>
+          </details>
+        </aside>
+      </div>
 
       {data.status === "COMPLETED" && data.balanceDuePaise > 0 ? (
         <MockCheckoutDialog
