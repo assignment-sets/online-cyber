@@ -5,41 +5,34 @@ import { PaymentReturnBanner } from "@/components/storefront/payment-return-bann
 import { StorefrontShell } from "@/components/storefront/storefront-shell";
 import { TrackTokenForm } from "@/components/storefront/track-token-form";
 import { buttonVariants } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
 const STEPS = [
   {
-    title: "Check Status",
+    title: "Check status",
     body: "See whether your job is queued, in progress, or ready.",
   },
   {
-    title: "Pay the Balance",
-    body: "Settle anything remaining once the work is done.",
+    title: "Pay balance",
+    body: "Settle any remaining amount once finished.",
   },
   {
     title: "Collect",
-    body: "Download your files or get pickup details.",
+    body: "Download files or view shop pickup details.",
   },
 ] as const;
 
 export default function TrackLookupPage() {
   return (
     <StorefrontShell>
-      <div className="mx-auto flex w-full max-w-xl flex-col gap-4">
+      <div className="mx-auto flex w-full max-w-lg flex-col gap-4">
         <div className="hidden md:block">
           <Link
             href="/"
             className={cn(
               buttonVariants({ variant: "ghost", size: "sm" }),
-              "-ml-2 h-10"
+              "-ml-2 h-10 text-muted-foreground hover:text-foreground"
             )}
           >
             <ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
@@ -51,72 +44,52 @@ export default function TrackLookupPage() {
           <PaymentReturnBanner />
         </Suspense>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-xl text-balance">
-              <h1>Track Your Request</h1>
-            </CardTitle>
-            <CardDescription>
-              Enter the Work Token you got after submitting, like{" "}
-              <span
-                translate="no"
-                className="font-mono font-medium text-foreground"
-              >
-                OC-7K9P3M
-              </span>
-              .
-            </CardDescription>
-          </CardHeader>
+        <section
+          aria-label="Track a Work Token"
+          className="flex flex-col rounded-xl bg-card ring-1 ring-foreground/10"
+        >
+          <div className="flex flex-col gap-4 p-5 sm:p-6">
+            <div className="flex flex-col gap-1">
+              <h1 className="font-heading text-xl font-semibold tracking-tight text-balance text-foreground sm:text-2xl">
+                Track a request
+              </h1>
+              <p className="text-sm text-muted-foreground">
+                Enter your Work Token to check progress or collect files.
+              </p>
+            </div>
 
-          <CardContent className="flex flex-col gap-5">
             <TrackTokenForm submitLabel="Track" />
+          </div>
 
-            {/* Mobile: progressive disclosure so the lookup field stays focused */}
-            <details className="group border-t pt-2 md:hidden">
-              <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between text-xs font-medium text-muted-foreground select-none [&::-webkit-details-marker]:hidden">
-                <span>How Work Tokens Work</span>
-                <ChevronDownIcon
-                  className="size-4 transition-transform group-open:rotate-180"
-                  aria-hidden="true"
-                />
-              </summary>
-              <ol className="flex flex-col gap-3 pt-2 pb-1 text-xs">
-                {STEPS.map((step, index) => (
-                  <li key={step.title} className="flex flex-col gap-0.5">
+          <Separator />
+
+          <details className="group">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-b-xl px-5 py-2.5 text-sm font-medium text-muted-foreground select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none [&::-webkit-details-marker]:hidden sm:px-6">
+              <span>How tracking works</span>
+              <ChevronDownIcon
+                className="size-4 motion-safe:transition-transform motion-safe:duration-200 group-open:rotate-180"
+                aria-hidden="true"
+              />
+            </summary>
+            <ol className="flex flex-col gap-3 border-t bg-muted/20 px-5 py-4 text-sm sm:px-6">
+              {STEPS.map((step, index) => (
+                <li key={step.title} className="flex items-baseline gap-2.5">
+                  <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                    {index + 1}.
+                  </span>
+                  <div className="flex flex-col gap-0.5">
                     <span className="font-medium text-foreground">
-                      <span className="text-muted-foreground tabular-nums">
-                        {index + 1}.
-                      </span>{" "}
                       {step.title}
                     </span>
                     <span className="text-pretty text-muted-foreground">
                       {step.body}
                     </span>
-                  </li>
-                ))}
-              </ol>
-            </details>
-
-            {/* Tablet & Desktop: open 3-column guide */}
-            <Separator className="hidden md:block" />
-
-            <ol className="hidden grid-cols-3 gap-4 text-xs md:grid">
-              {STEPS.map((step, index) => (
-                <li key={step.title} className="flex flex-col gap-1">
-                  <span className="font-medium text-foreground">
-                    <span className="text-muted-foreground tabular-nums">
-                      {index + 1}.
-                    </span>{" "}
-                    {step.title}
-                  </span>
-                  <span className="text-pretty text-muted-foreground">
-                    {step.body}
-                  </span>
+                  </div>
                 </li>
               ))}
             </ol>
-          </CardContent>
-        </Card>
+          </details>
+        </section>
       </div>
     </StorefrontShell>
   );
