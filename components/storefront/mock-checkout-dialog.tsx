@@ -185,7 +185,7 @@ export function MockCheckoutDialog({
     if (verification.payload.status === "PENDING") {
       const msg =
         verification.payload.message ??
-        "Your UPI payment is awaiting bank confirmation. Cashfree will settle it automatically — wait a few seconds and click Recheck Status before paying again.";
+        "Your UPI payment is awaiting bank confirmation. Wait a few seconds and click Recheck Status, or retry with another UPI app on this same order.";
       setPendingOrderId(orderId);
       setStatusKind("pending");
       setStatusMessage(msg);
@@ -403,10 +403,16 @@ export function MockCheckoutDialog({
         ) : null}
 
         {statusKind === "pending" && statusMessage ? (
-          <Alert className="border-warning/40 bg-warning/10 text-foreground">
-            <ClockIcon className="text-warning" aria-hidden="true" />
+          <Alert variant="warning">
+            <ClockIcon aria-hidden="true" />
             <AlertTitle>Payment Pending Bank Confirmation</AlertTitle>
-            <AlertDescription>{statusMessage}</AlertDescription>
+            <AlertDescription className="flex flex-col gap-1.5">
+              <span>{statusMessage}</span>
+              <span className="text-xs text-muted-foreground">
+                Retrying reopens this same order — Cashfree automatically
+                refunds any rare late duplicate payment.
+              </span>
+            </AlertDescription>
           </Alert>
         ) : null}
 
@@ -455,7 +461,14 @@ export function MockCheckoutDialog({
                 onClick={() => handleCheckout()}
                 className="h-11 w-full sm:h-9 sm:w-auto"
               >
-                Start New Payment
+                {submittingOutcome === "SUCCESS" ? (
+                  <>
+                    <Spinner data-icon="inline-start" />
+                    Opening UPI Checkout…
+                  </>
+                ) : (
+                  "Retry with Another UPI App"
+                )}
               </Button>
               <Button
                 type="button"
