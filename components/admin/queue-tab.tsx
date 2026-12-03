@@ -855,10 +855,17 @@ export function QueueTab({
                                     req.amount_paid_paise <
                                       req.total_amount_paise
                                   ? "font-medium text-warning"
-                                  : "text-muted-foreground"
+                                  : req.amount_paid_paise > 0
+                                    ? "font-medium text-warning"
+                                    : "text-muted-foreground"
                             )}
                           >
-                            Paid: {formatPaiseToInr(req.amount_paid_paise)}
+                            {req.total_amount_paise > 0 &&
+                            req.amount_paid_paise >= req.total_amount_paise
+                              ? "Paid"
+                              : req.amount_paid_paise === 0
+                                ? "Unpaid"
+                                : `Partial · ${formatPaiseToInr(req.amount_paid_paise)} paid`}
                           </span>
                         </div>
                       </TableCell>
