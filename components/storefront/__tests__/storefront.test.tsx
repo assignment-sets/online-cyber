@@ -1039,58 +1039,83 @@ describe("Storefront Phase 3B UI", () => {
       displayOrder: 2,
     };
 
-    it("previews selected service, filters in the picker sheet, and switches preview on selection", async () => {
+    it("shows multiple services directly, filters live by search query, and expands past 4 services on mobile", async () => {
       const user = userEvent.setup();
-      render(<ServiceCatalog services={[SAMPLE_SERVICE, SECOND_SERVICE]} />);
+      const extraServices: PublicService[] = [
+        SAMPLE_SERVICE,
+        SECOND_SERVICE,
+        {
+          ...SAMPLE_SERVICE,
+          id: "33333333-3333-4333-8333-333333333333",
+          slug: "pan-card-update",
+          name: "PAN Card Correction",
+          description: "Online PAN detail update form submission.",
+          displayOrder: 3,
+        },
+        {
+          ...SAMPLE_SERVICE,
+          id: "44444444-4444-4444-8444-444444444444",
+          slug: "passport-seva",
+          name: "Passport Appointment",
+          description: "New passport or renewal slot booking.",
+          displayOrder: 4,
+        },
+        {
+          ...SAMPLE_SERVICE,
+          id: "55555555-5555-4555-8555-555555555555",
+          slug: "lamination-binding",
+          name: "ID Card Lamination",
+          description: "Quick pouch lamination for certificates and IDs.",
+          displayOrder: 5,
+        },
+      ];
 
-      // Preview shows the first service and its Start Request link
+      render(<ServiceCatalog services={extraServices} />);
+
+      // Top services are immediately visible without any picker dialog or pill bubbles
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(
-        screen.getAllByText("Bulk Color Printing").length
-      ).toBeGreaterThan(0);
-      const startLinks = screen.getAllByRole("link", { name: /Start Request/i });
-      expect(startLinks[0]).toHaveAttribute(
-        "href",
-        "/services/bulk-color-printing"
-      );
+        screen.getAllByRole("link", { name: /Bulk Color Printing/i })[0]
+      ).toHaveAttribute("href", "/services/bulk-color-printing");
+      expect(
+        screen.getAllByRole("link", {
+          name: /Resume & Document Formatting/i,
+        })[0]
+      ).toHaveAttribute("href", "/services/resume-formatting");
 
-      // Open searchable mobile picker sheet
-      await user.click(
-        screen.getByRole("button", { name: /Bulk Color Printing.*Change/i })
-      );
-
-      expect(screen.getByText("Select a Service")).toBeInTheDocument();
-
-      // Filter by fulfillment type
-      await user.click(
-        screen.getByRole("button", { name: "Digital delivery" })
-      );
-
-      // Search inside picker sheet
-      const dialogSearch = screen
-        .getAllByLabelText("Search services")
-        .find((el) => el.closest('[role="dialog"]') !== null);
-      expect(dialogSearch).toBeDefined();
-      await user.type(dialogSearch!, "Resume");
-
-      // Select the matched service from the sheet list
-      const optionButton = screen
-        .getAllByRole("button")
-        .find(
-          (btn) =>
-            btn.closest('[role="dialog"]') !== null &&
-            btn.textContent?.includes("Resume & Document Formatting")
-        );
-      expect(optionButton).toBeDefined();
-      await user.click(optionButton!);
-
-      // Preview updates to Resume & Document Formatting
-      const updatedStartLinks = screen.getAllByRole("link", {
-        name: /Start Request/i,
+      // Expand button reveals the 5th service on mobile
+      const showAllButton = screen.getByRole("button", {
+        name: "Show All 5 Services",
       });
-      expect(updatedStartLinks[0]).toHaveAttribute(
-        "href",
-        "/services/resume-formatting"
+      await user.click(showAllButton);
+      expect(
+        screen.queryByRole("button", { name: "Show All 5 Services" })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getAllByRole("link", { name: /ID Card Lamination/i }).length
+      ).toBeGreaterThan(0);
+
+      // Search filters live and Clear Search restores the catalog
+      const searchInput = screen.getAllByLabelText("Search services")[0];
+      await user.type(searchInput, "Resume");
+
+      expect(
+        screen.queryByRole("link", { name: /Bulk Color Printing/i })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getAllByRole("link", { name: /Resume & Document Formatting/i })
+          .length
+      ).toBeGreaterThan(0);
+
+      await user.type(searchInput, "zzz-no-match");
+      expect(screen.getAllByText("No Matching Services").length).toBeGreaterThan(
+        0
       );
+
+      await user.click(screen.getAllByRole("button", { name: "Clear Search" })[0]);
+      expect(
+        screen.getAllByRole("link", { name: /Bulk Color Printing/i }).length
+      ).toBeGreaterThan(0);
     });
 
     it("validates required Step 1 fields before advancing via Continue and jumps back on server fieldErrors", async () => {
