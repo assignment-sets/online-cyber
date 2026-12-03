@@ -45,3 +45,4 @@ next-env.d.ts
 
 # local seed script
 scripts/seed.ts
+.agent/skills/cashfree-skills/
