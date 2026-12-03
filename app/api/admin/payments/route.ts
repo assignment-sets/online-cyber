@@ -1,6 +1,7 @@
 import { connection, NextResponse } from "next/server";
 import { requireStaff } from "@/lib/auth/session";
 import { getSupabaseAdmin } from "@/lib/db/supabase-admin";
+import { reconcilePendingCashfreePayments } from "@/lib/payments";
 import { handleAdminRouteError } from "../_utils";
 
 /**
@@ -25,7 +26,23 @@ export async function GET(): Promise<NextResponse> {
       throw new Error(`Failed to fetch payments history: ${error.message}`);
     }
 
-    return NextResponse.json({ payments: payments ?? [] }, { status: 200 });
+    let currentPayments = payments ?? [];
+    const reconciled = await reconcilePendingCashfreePayments(currentPayments);
+    if (reconciled) {
+      const { data: refreshedPayments } = await supabase
+        .from("payments")
+        .select(
+          "*, work_requests(token, customer_phone, customer_email, status, total_amount_paise, advance_required_paise, amount_paid_paise, service_snapshot)"
+        )
+        .order("created_at", { ascending: false })
+        .limit(200);
+
+      if (refreshedPayments) {
+        currentPayments = refreshedPayments;
+      }
+    }
+
+    return NextResponse.json({ payments: currentPayments }, { status: 200 });
   } catch (err) {
     return handleAdminRouteError(err);
   }

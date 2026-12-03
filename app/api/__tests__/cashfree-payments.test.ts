@@ -102,6 +102,11 @@ vi.mock("@/lib/db/supabase-admin", () => {
       return this;
     }
 
+    neq(column: string, value: unknown) {
+      this.filters.push((row) => row[column] !== value);
+      return this;
+    }
+
     in(column: string, values: unknown[]) {
       this.filters.push((row) => values.includes(row[column]));
       return this;
@@ -192,6 +197,7 @@ vi.mock("@/lib/db/supabase-admin", () => {
 import { POST as postCheckout } from "@/app/api/payments/checkout/route";
 import { POST as postVerify } from "@/app/api/payments/verify/route";
 import { POST as postWebhook } from "@/app/api/payments/webhook/route";
+import { reconcilePendingCashfreePayments } from "@/lib/payments";
 
 const ORIGINAL_ENV = { ...process.env };
 const REQ_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -631,7 +637,7 @@ describe("Cashfree UPI Checkout, Verify, and Webhook routes", () => {
     expect(activePendingJson.status).toBe("PENDING");
     expect(mockState.payments[0].status).toBe("PENDING");
 
-    // ACTIVE order + FAILED attempt -> 402 & order row stays PENDING for same-order retry while attempt is logged
+    // ACTIVE order + FAILED attempt -> 402 & row marks FAILED (payment_status: FAILED) while preserving attempt
     mockState.pgFetchOrder.mockResolvedValueOnce({
       data: {
         cf_order_id: "cf_ord_2",
@@ -659,9 +665,13 @@ describe("Cashfree UPI Checkout, Verify, and Webhook routes", () => {
     );
     expect(activeFailedRes.status).toBe(402);
     expect((await activeFailedRes.json()).status).toBe("FAILED");
-    expect(mockState.payments[0].status).toBe("PENDING");
+    expect(mockState.payments[0].status).toBe("FAILED");
+    expect(
+      (mockState.payments[0].metadata as { payment_status?: string })
+        .payment_status
+    ).toBe("FAILED");
 
-    // ACTIVE order + USER_DROPPED attempt -> 409 USER_DROPPED & order row stays PENDING
+    // ACTIVE order + USER_DROPPED attempt -> 409 USER_DROPPED & row marks FAILED (payment_status: USER_DROPPED)
     mockState.pgFetchOrder.mockResolvedValueOnce({
       data: {
         cf_order_id: "cf_ord_2",
@@ -689,7 +699,11 @@ describe("Cashfree UPI Checkout, Verify, and Webhook routes", () => {
     );
     expect(activeDroppedRes.status).toBe(409);
     expect((await activeDroppedRes.json()).status).toBe("USER_DROPPED");
-    expect(mockState.payments[0].status).toBe("PENDING");
+    expect(mockState.payments[0].status).toBe("FAILED");
+    expect(
+      (mockState.payments[0].metadata as { payment_status?: string })
+        .payment_status
+    ).toBe("USER_DROPPED");
 
     // All three attempts (PENDING, FAILED, USER_DROPPED) are preserved in metadata.attempts
     const syncedMeta = mockState.payments[0].metadata as {
@@ -720,7 +734,7 @@ describe("Cashfree UPI Checkout, Verify, and Webhook routes", () => {
     expect(mockState.payments[0].status).toBe("FAILED");
   });
 
-  it("preserves both USER_DROPPED and subsequent SUCCESS cf_payment_id entries inside payments.metadata.attempts", async () => {
+  it("preserves both USER_DROPPED and subsequent SUCCESS cf_payment_id entries inside payments.metadata.attempts and reuses ACTIVE order on retry", async () => {
     mockState.payments.push({
       id: "pay-attempt-history",
       request_id: REQ_ID,
@@ -734,7 +748,7 @@ describe("Cashfree UPI Checkout, Verify, and Webhook routes", () => {
       completed_at: null,
     });
 
-    // Attempt 1: USER_DROPPED via verify
+    // Attempt 1: USER_DROPPED via verify -> row marks FAILED (payment_status: USER_DROPPED)
     mockState.pgFetchOrder.mockResolvedValueOnce({
       data: {
         cf_order_id: "cf_ord_hist",
@@ -762,9 +776,34 @@ describe("Cashfree UPI Checkout, Verify, and Webhook routes", () => {
       })
     );
     expect(dropRes.status).toBe(409);
+    expect(mockState.payments[0].status).toBe("FAILED");
+
+    // Customer retries checkout after USER_DROPPED -> reuses SAME deterministic order_id and resets row to PENDING
+    mockState.pgFetchOrder.mockResolvedValueOnce({
+      data: {
+        cf_order_id: "cf_ord_hist",
+        order_id: EXPECTED_ADVANCE_ORDER_ID,
+        order_status: "ACTIVE",
+        order_amount: 275,
+        payment_session_id: "session_retry_1",
+      },
+    });
+
+    const retryCheckoutRes = await postCheckout(
+      new NextRequest("http://localhost/api/payments/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestId: REQ_ID, paymentType: "advance" }),
+      })
+    );
+    expect(retryCheckoutRes.status).toBe(200);
+    const retryCheckoutJson = await retryCheckoutRes.json();
+    expect(retryCheckoutJson.orderId).toBe(EXPECTED_ADVANCE_ORDER_ID);
+    expect(retryCheckoutJson.paymentSessionId).toBe("session_retry_1");
+    expect(mockState.pgCreateOrder).not.toHaveBeenCalled();
     expect(mockState.payments[0].status).toBe("PENDING");
 
-    // Attempt 2: Customer retries on SAME order and succeeds via webhook
+    // Attempt 2: Customer completes payment on SAME order and succeeds via webhook
     const successRes = await postWebhook(
       makeSignedWebhookRequest({
         type: "PAYMENT_SUCCESS_WEBHOOK",
@@ -875,7 +914,7 @@ describe("Cashfree UPI Checkout, Verify, and Webhook routes", () => {
     expect(mockState.workRequests[0].token).toBe(firstToken);
   });
 
-  it("POST /api/payments/webhook logs PAYMENT_FAILED_WEBHOOK attempt while keeping order PENDING for retry without issuing token", async () => {
+  it("POST /api/payments/webhook transitions PENDING payments on PAYMENT_FAILED_WEBHOOK / PAYMENT_USER_DROPPED_WEBHOOK and recovers on late SUCCESS", async () => {
     mockState.payments.push({
       id: "pay-4",
       request_id: REQ_ID,
@@ -889,35 +928,146 @@ describe("Cashfree UPI Checkout, Verify, and Webhook routes", () => {
       completed_at: null,
     });
 
-    const res = await postWebhook(
+    // 1. Initially PENDING via webhook
+    const pendingRes = await postWebhook(
       makeSignedWebhookRequest({
-        type: "PAYMENT_FAILED_WEBHOOK",
+        type: "PAYMENT_SUCCESS_WEBHOOK",
+        event_time: "2026-12-03T10:01:00.000Z",
+        data: {
+          order: { order_id: "oc_test_webhook_fail", order_amount: 275 },
+          payment: {
+            cf_payment_id: "1001",
+            payment_status: "PENDING",
+            payment_group: "upi",
+            payment_time: "2026-12-03T10:01:00.000Z",
+          },
+        },
+      })
+    );
+    expect(pendingRes.status).toBe(200);
+    expect(mockState.payments[0].status).toBe("PENDING");
+
+    // 2. Later transitions from PENDING -> USER_DROPPED via webhook
+    const dropRes = await postWebhook(
+      makeSignedWebhookRequest({
+        type: "PAYMENT_USER_DROPPED_WEBHOOK",
         event_time: "2026-12-03T10:05:00.000Z",
         data: {
           order: { order_id: "oc_test_webhook_fail", order_amount: 275 },
           payment: {
             cf_payment_id: "1001",
-            payment_status: "FAILED",
+            payment_status: "USER_DROPPED",
             payment_group: "upi",
+            payment_time: "2026-12-03T10:05:00.000Z",
           },
-          error_details: { error_code: "USER_DECLINED" },
         },
       })
     );
 
-    expect(res.status).toBe(200);
-    expect(mockState.payments[0].status).toBe("PENDING");
+    expect(dropRes.status).toBe(200);
+    expect(mockState.payments[0].status).toBe("FAILED");
     const meta = mockState.payments[0].metadata as {
+      payment_status?: string;
       attempts?: Array<{ cf_payment_id: string; status: string }>;
     };
+    expect(meta.payment_status).toBe("USER_DROPPED");
     expect(meta.attempts).toEqual([
       expect.objectContaining({
         cf_payment_id: "1001",
-        status: "FAILED",
+        status: "USER_DROPPED",
         payment_group: "upi",
       }),
     ]);
     expect(mockState.workRequests[0].token).toBeNull();
     expect(mockState.workRequests[0].amount_paid_paise).toBe(0);
+
+    // 3. Stale FAILED webhook for an older attempt must not clobber a newer PENDING attempt
+    const newPendingRes = await postWebhook(
+      makeSignedWebhookRequest({
+        type: "PAYMENT_SUCCESS_WEBHOOK",
+        event_time: "2026-12-03T10:06:00.000Z",
+        data: {
+          order: { order_id: "oc_test_webhook_fail", order_amount: 275 },
+          payment: {
+            cf_payment_id: "1002",
+            payment_status: "PENDING",
+            payment_group: "upi",
+            payment_time: "2026-12-03T10:06:00.000Z",
+          },
+        },
+      })
+    );
+    expect(newPendingRes.status).toBe(200);
+    expect(mockState.payments[0].status).toBe("PENDING");
+
+    const staleFailRes = await postWebhook(
+      makeSignedWebhookRequest({
+        type: "PAYMENT_FAILED_WEBHOOK",
+        event_time: "2026-12-03T10:02:00.000Z",
+        data: {
+          order: { order_id: "oc_test_webhook_fail", order_amount: 275 },
+          payment: {
+            cf_payment_id: "1000",
+            payment_status: "FAILED",
+            payment_group: "upi",
+            payment_time: "2026-12-03T10:02:00.000Z",
+          },
+        },
+      })
+    );
+    expect(staleFailRes.status).toBe(200);
+    expect(mockState.payments[0].status).toBe("PENDING");
+  });
+
+  it("reconcilePendingCashfreePayments updates stale PENDING rows from Cashfree APIs even if webhooks were missed", async () => {
+    mockState.payments.push({
+      id: "pay-reconcile-dropped",
+      request_id: REQ_ID,
+      payment_type: "advance",
+      provider: "cashfree",
+      provider_ref: "oc_stale_pending_drop",
+      amount_paise: 27500,
+      status: "PENDING",
+      metadata: {},
+      created_at: "2026-12-03T07:48:48.000Z",
+      completed_at: null,
+    });
+
+    mockState.pgFetchOrder.mockResolvedValueOnce({
+      data: {
+        cf_order_id: "cf_ord_stale",
+        order_id: "oc_stale_pending_drop",
+        order_status: "ACTIVE",
+        order_amount: 275,
+      },
+    });
+    mockState.pgFetchPayments.mockResolvedValueOnce({
+      data: [
+        {
+          cf_payment_id: "1481922230292024832",
+          payment_status: "USER_DROPPED",
+          payment_group: "upi",
+          payment_time: "2026-12-03T13:19:52+05:30",
+        },
+        {
+          cf_payment_id: "1481921990112686592",
+          payment_status: "FAILED",
+          payment_group: "upi",
+          payment_time: "2026-12-03T13:18:55+05:30",
+        },
+      ],
+    });
+
+    const changed = await reconcilePendingCashfreePayments(mockState.payments);
+    expect(changed).toBe(true);
+    expect(mockState.payments[0].status).toBe("FAILED");
+    const reconciledMeta = mockState.payments[0].metadata as {
+      payment_status?: string;
+      verified_via?: string;
+      attempts?: Array<{ cf_payment_id: string; status: string }>;
+    };
+    expect(reconciledMeta.payment_status).toBe("USER_DROPPED");
+    expect(reconciledMeta.verified_via).toBe("admin_reconcile");
+    expect(reconciledMeta.attempts).toHaveLength(2);
   });
 });

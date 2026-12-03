@@ -206,10 +206,13 @@ export async function POST(request: NextRequest) {
 
     const latestAttempt = pickLatestAttempt(attempts);
     const latestStatus = latestAttempt?.paymentStatus ?? "USER_DROPPED";
+    const nextRowStatus: "PENDING" | "FAILED" =
+      latestStatus === "PENDING" ? "PENDING" : "FAILED";
 
     const syncResult = await syncCashfreeAttempts({
       orderId,
       attempts: attemptRecords,
+      nextStatus: nextRowStatus,
       latestStatusMetadata: {
         cf_order_id: order.cfOrderId,
         order_status: order.orderStatus,

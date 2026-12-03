@@ -15,6 +15,7 @@ import {
   getPaymentProvider,
   isCashfreeOrderAlreadyExistsError,
   resolveAppBaseUrl,
+  syncCashfreeAttempts,
   type PaymentType,
 } from "@/lib/payments";
 
@@ -191,7 +192,7 @@ export async function POST(request: NextRequest) {
       const existingList = existingPayments ?? [];
       const latestExisting = existingList[0];
 
-      if (latestExisting && latestExisting.status === "PENDING") {
+      if (latestExisting && latestExisting.status !== "SUCCESS") {
         const existingOrder = await fetchCashfreeOrder(
           latestExisting.provider_ref
         );
@@ -235,6 +236,18 @@ export async function POST(request: NextRequest) {
             (existingOrder.orderAmountPaise === 0 ||
               existingOrder.orderAmountPaise === amountPaise)
           ) {
+            if (latestExisting.status !== "PENDING") {
+              await syncCashfreeAttempts({
+                orderId: latestExisting.provider_ref,
+                nextStatus: "PENDING",
+                latestStatusMetadata: {
+                  cf_order_id: existingOrder.cfOrderId,
+                  order_status: existingOrder.orderStatus,
+                  payment_status: "PENDING",
+                },
+              });
+            }
+
             return NextResponse.json(
               {
                 status: "PENDING",

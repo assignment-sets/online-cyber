@@ -6,7 +6,17 @@ import {
   getServiceNameFromSnapshot,
 } from "@/lib/notifications/staff-events";
 import type { CashfreePaymentAttempt } from "./cashfree-client";
+import {
+  fetchCashfreeOrder,
+  fetchCashfreeOrderPayments,
+} from "./cashfree-client";
 import type { CheckoutSuccessPayload, PaymentType } from "./types";
+
+const TERMINAL_FAILED_ORDER_STATUSES = new Set([
+  "EXPIRED",
+  "TERMINATED",
+  "TERMINATION_REQUESTED",
+]);
 
 const MAX_TOKEN_UPDATE_ATTEMPTS = 5;
 
@@ -322,15 +332,17 @@ export type SyncCashfreeAttemptsResult =
   | { found: true; status: string };
 
 /**
- * Syncs per-attempt Cashfree history into `payments.metadata.attempts[]` without
- * marking an ACTIVE order row FAILED (allowing customers to retry on the same order_id).
+ * Syncs per-attempt Cashfree history into `payments.metadata.attempts[]` and
+ * updates `payments.status` ("PENDING" or "FAILED") while preserving "SUCCESS"
+ * and protecting against stale out-of-order attempt webhooks.
  */
 export async function syncCashfreeAttempts(params: {
   orderId: string;
   attempts?: CashfreeAttemptRecord[];
   latestStatusMetadata?: Record<string, unknown>;
+  nextStatus?: "PENDING" | "FAILED";
 }): Promise<SyncCashfreeAttemptsResult> {
-  const { orderId, attempts, latestStatusMetadata } = params;
+  const { orderId, attempts, latestStatusMetadata, nextStatus } = params;
   const supabase = getSupabaseAdmin();
 
   const { data: payment, error: paymentFetchError } = await supabase
@@ -351,17 +363,61 @@ export async function syncCashfreeAttempts(params: {
   }
 
   // If the order is already SUCCESS, only backfill attempts without overwriting top-level status metadata.
-  const nextMetadata =
-    payment.status === "SUCCESS"
-      ? mergeMetadata(payment.metadata, undefined, attempts)
-      : mergeMetadata(payment.metadata, latestStatusMetadata, attempts);
+  if (payment.status === "SUCCESS") {
+    if (attempts && attempts.length > 0) {
+      const enrichedMetadata = mergeMetadata(
+        payment.metadata,
+        undefined,
+        attempts
+      );
+      const { error: backfillError } = await supabase
+        .from("payments")
+        .update({ metadata: enrichedMetadata })
+        .eq("id", payment.id);
+
+      if (backfillError) {
+        throw new Error(
+          `Failed to backfill Cashfree payment attempts: ${backfillError.message}`
+        );
+      }
+    }
+
+    return {
+      found: true,
+      status: payment.status,
+    };
+  }
+
+  const mergedAttempts = mergeAttemptHistory(payment.metadata, attempts);
+  const newestAttempt = mergedAttempts[mergedAttempts.length - 1];
+  const incomingAttemptIds = new Set(
+    (attempts ?? []).map((attempt) => attempt.cf_payment_id)
+  );
+
+  // If a newer PENDING/SUCCESS attempt already exists in history and this update is for an older attempt,
+  // merge the older attempt into attempts[] without overwriting the newer top-level status.
+  const isStaleAttemptUpdate =
+    Boolean(newestAttempt) &&
+    incomingAttemptIds.size > 0 &&
+    !incomingAttemptIds.has(newestAttempt.cf_payment_id) &&
+    (newestAttempt.status === "PENDING" || newestAttempt.status === "SUCCESS");
+
+  const nextMetadata = isStaleAttemptUpdate
+    ? mergeMetadata(payment.metadata, undefined, attempts)
+    : mergeMetadata(payment.metadata, latestStatusMetadata, attempts);
+
+  const resolvedStatus = isStaleAttemptUpdate
+    ? payment.status
+    : (nextStatus ?? payment.status);
 
   const { error: updateError } = await supabase
     .from("payments")
     .update({
+      status: resolvedStatus,
       metadata: nextMetadata,
     })
-    .eq("id", payment.id);
+    .eq("id", payment.id)
+    .neq("status", "SUCCESS");
 
   if (updateError) {
     throw new Error(
@@ -371,7 +427,7 @@ export async function syncCashfreeAttempts(params: {
 
   return {
     found: true,
-    status: payment.status,
+    status: resolvedStatus,
   };
 }
 
@@ -499,6 +555,14 @@ export async function finalizeCashfreePayment(params: {
           `Failed to mark Cashfree payment FAILED: ${failUpdateError.message}`
         );
       }
+    } else if (payment.status === "FAILED" && (attempts?.length || providerMetadata)) {
+      await supabase
+        .from("payments")
+        .update({
+          metadata: mergedMetadata,
+        })
+        .eq("id", payment.id)
+        .eq("status", "FAILED");
     }
 
     return {
@@ -573,4 +637,159 @@ export async function finalizeCashfreePayment(params: {
     alreadyFinalized: false,
     ...payload,
   };
+}
+
+export interface ReconcilePaymentCandidate {
+  id: string;
+  provider: string;
+  provider_ref: string;
+  status: string;
+  created_at: string;
+  metadata: Json;
+}
+
+/**
+ * Reconciles stale PENDING Cashfree payment rows against Cashfree's authoritative
+ * Order & Payments APIs so admin views never stay stuck on Pending if a webhook
+ * was missed, delayed, or not subscribed. Returns true if any row changed.
+ */
+export async function reconcilePendingCashfreePayments(
+  payments: ReconcilePaymentCandidate[],
+  options?: { minAgeMs?: number; maxOrders?: number }
+): Promise<boolean> {
+  if (
+    !process.env.CASHFREE_APP_ID?.trim() ||
+    !process.env.CASHFREE_SECRET_KEY?.trim()
+  ) {
+    return false;
+  }
+
+  const minAgeMs = options?.minAgeMs ?? 15_000;
+  const maxOrders = options?.maxOrders ?? 10;
+  const now = Date.now();
+
+  const candidates = payments
+    .filter((payment) => {
+      if (payment.provider !== "cashfree" || payment.status !== "PENDING") {
+        return false;
+      }
+      const createdMs = Date.parse(payment.created_at);
+      return !Number.isFinite(createdMs) || now - createdMs >= minAgeMs;
+    })
+    .slice(0, maxOrders);
+
+  if (candidates.length === 0) {
+    return false;
+  }
+
+  let updated = false;
+
+  for (const payment of candidates) {
+    try {
+      const order = await fetchCashfreeOrder(payment.provider_ref);
+      const rawAttempts = await fetchCashfreeOrderPayments(
+        payment.provider_ref
+      ).catch(() => [] as CashfreePaymentAttempt[]);
+      const attemptRecords = rawAttempts
+        .map((attempt) => toCashfreeAttemptRecord(attempt))
+        .filter((record): record is CashfreeAttemptRecord => record !== null);
+
+      const successAttempt = rawAttempts.find(
+        (attempt) => attempt.paymentStatus === "SUCCESS"
+      );
+
+      if (order.orderStatus === "PAID" || successAttempt) {
+        const result = await finalizeCashfreePayment({
+          orderId: payment.provider_ref,
+          outcome: "SUCCESS",
+          expectedAmountPaise: order.orderAmountPaise,
+          attempts: attemptRecords,
+          providerMetadata: {
+            cf_order_id: order.cfOrderId,
+            order_status: order.orderStatus,
+            ...(successAttempt?.cfPaymentId
+              ? { cf_payment_id: successAttempt.cfPaymentId }
+              : {}),
+            payment_status: "SUCCESS",
+            ...(successAttempt?.paymentGroup
+              ? { payment_group: successAttempt.paymentGroup }
+              : {}),
+            ...(successAttempt?.bankReference
+              ? { bank_reference: successAttempt.bankReference }
+              : {}),
+            verified_via: "admin_reconcile",
+          },
+        });
+
+        if (result.found && !("amountMismatch" in result)) {
+          updated = true;
+        }
+        continue;
+      }
+
+      if (TERMINAL_FAILED_ORDER_STATUSES.has(order.orderStatus)) {
+        await finalizeCashfreePayment({
+          orderId: payment.provider_ref,
+          outcome: "FAILED",
+          attempts: attemptRecords,
+          providerMetadata: {
+            cf_order_id: order.cfOrderId,
+            order_status: order.orderStatus,
+            payment_status: order.orderStatus,
+            verified_via: "admin_reconcile",
+          },
+        });
+        updated = true;
+        continue;
+      }
+
+      if (rawAttempts.length === 0) {
+        continue;
+      }
+
+      const sortedAttempts = [...rawAttempts].sort((a, b) => {
+        const timeA = Date.parse(a.paymentTime ?? "") || 0;
+        const timeB = Date.parse(b.paymentTime ?? "") || 0;
+        return timeB - timeA;
+      });
+      const latestAttempt = sortedAttempts[0];
+      const latestStatus = latestAttempt?.paymentStatus ?? "PENDING";
+      const nextStatus: "PENDING" | "FAILED" =
+        latestStatus === "PENDING" ? "PENDING" : "FAILED";
+
+      const existingMeta = asPlainObject(payment.metadata);
+      const existingAttemptsCount = Array.isArray(existingMeta.attempts)
+        ? existingMeta.attempts.length
+        : 0;
+      const statusChanged =
+        nextStatus !== payment.status ||
+        existingMeta.payment_status !== latestStatus ||
+        attemptRecords.length > existingAttemptsCount;
+
+      if (statusChanged) {
+        await syncCashfreeAttempts({
+          orderId: payment.provider_ref,
+          attempts: attemptRecords,
+          nextStatus,
+          latestStatusMetadata: {
+            cf_order_id: order.cfOrderId,
+            order_status: order.orderStatus,
+            ...(latestAttempt?.cfPaymentId
+              ? { cf_payment_id: latestAttempt.cfPaymentId }
+              : {}),
+            payment_status: latestStatus,
+            ...(latestAttempt?.paymentGroup
+              ? { payment_group: latestAttempt.paymentGroup }
+              : {}),
+            verified_via: "admin_reconcile",
+          },
+        });
+        updated = true;
+      }
+    } catch {
+      // Never block admin endpoints if Cashfree is temporarily unreachable.
+    }
+  }
+
+  return updated;
 }

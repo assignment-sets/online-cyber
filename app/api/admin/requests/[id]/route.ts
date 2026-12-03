@@ -1,6 +1,7 @@
 import { connection, NextResponse } from "next/server";
 import { requireStaff } from "@/lib/auth/session";
 import { getSupabaseAdmin } from "@/lib/db/supabase-admin";
+import { reconcilePendingCashfreePayments } from "@/lib/payments";
 import { createPresignedDownloadUrl } from "@/lib/storage/r2";
 import {
   BadRequestError,
@@ -73,8 +74,35 @@ export async function GET(
       );
     }
 
+    let currentWorkRequest = workRequest;
+    let currentPayments = paymentsResult.data ?? [];
+
+    const reconciled = await reconcilePendingCashfreePayments(currentPayments);
+    if (reconciled) {
+      const [refreshedRequestResult, refreshedPaymentsResult] =
+        await Promise.all([
+          supabase
+            .from("work_requests")
+            .select(WORK_REQUEST_WITH_ASSIGNEE_SELECT)
+            .eq("id", requestId)
+            .maybeSingle(),
+          supabase
+            .from("payments")
+            .select("*")
+            .eq("request_id", requestId)
+            .order("created_at", { ascending: false }),
+        ]);
+
+      if (refreshedRequestResult.data) {
+        currentWorkRequest = refreshedRequestResult.data;
+      }
+      if (refreshedPaymentsResult.data) {
+        currentPayments = refreshedPaymentsResult.data;
+      }
+    }
+
     const files = filesResult.data ?? [];
-    const filesPurged = workRequest.files_purged_at !== null;
+    const filesPurged = currentWorkRequest.files_purged_at !== null;
 
     const filesWithUrls = await Promise.all(
       files.map(async (file) => ({
@@ -97,10 +125,10 @@ export async function GET(
 
     return NextResponse.json(
       {
-        request: workRequest,
+        request: currentWorkRequest,
         inputFiles,
         outputFiles,
-        payments: paymentsResult.data ?? [],
+        payments: currentPayments,
       },
       { status: 200 }
     );

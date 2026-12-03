@@ -26,11 +26,15 @@ export {
   sanitizeCustomerPhone,
   verifyCashfreeWebhookSignature,
 } from "./cashfree-client";
-export type { CashfreeAttemptRecord } from "./finalize";
+export type {
+  CashfreeAttemptRecord,
+  ReconcilePaymentCandidate,
+} from "./finalize";
 export {
   applySuccessfulWorkRequestPayment,
   finalizeCashfreePayment,
   mergeAttemptHistory,
+  reconcilePendingCashfreePayments,
   syncCashfreeAttempts,
   toCashfreeAttemptRecord,
 } from "./finalize";
