@@ -82,6 +82,59 @@ interface RequestDetailSheetProps {
   onRequestUpdated: () => void;
 }
 
+interface PaymentAttemptItem {
+  cfPaymentId: string;
+  status: string;
+  paymentGroup?: string;
+  updatedAt?: string;
+}
+
+function parsePaymentAttempts(metadata: PaymentRecord["metadata"]): PaymentAttemptItem[] {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+    return [];
+  }
+
+  const rawAttempts = (metadata as Record<string, unknown>).attempts;
+  if (!Array.isArray(rawAttempts)) {
+    return [];
+  }
+
+  const attempts: PaymentAttemptItem[] = [];
+  for (const item of rawAttempts) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const cfPaymentId =
+      typeof record.cf_payment_id === "string"
+        ? record.cf_payment_id.trim()
+        : typeof record.cf_payment_id === "number"
+          ? String(record.cf_payment_id)
+          : "";
+    const status =
+      typeof record.status === "string" ? record.status.trim() : "";
+
+    if (!cfPaymentId || !status) {
+      continue;
+    }
+
+    attempts.push({
+      cfPaymentId,
+      status,
+      paymentGroup:
+        typeof record.payment_group === "string" && record.payment_group.trim()
+          ? record.payment_group.trim()
+          : undefined,
+      updatedAt:
+        typeof record.updated_at === "string" && record.updated_at.trim()
+          ? record.updated_at.trim()
+          : undefined,
+    });
+  }
+
+  return attempts;
+}
+
 function formatFormValue(value: unknown): string {
   if (value === null || value === undefined || value === "") {
     return "—";
@@ -975,38 +1028,84 @@ export function RequestDetailSheet({
                     <div className="flex flex-col gap-2">
                       {detail.payments.map((payment) => {
                         const badge = getPaymentStatusBadge(payment.status);
+                        const attempts = parsePaymentAttempts(payment.metadata);
                         return (
                           <div
                             key={payment.id}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-2.5 text-xs"
+                            className="flex flex-col gap-2 rounded-lg border bg-card p-2.5 text-xs"
                           >
-                            <div className="flex items-center gap-2">
-                              <Badge
-                                variant={
-                                  payment.payment_type === "advance"
-                                    ? "info"
-                                    : "secondary"
-                                }
-                                className="capitalize"
-                              >
-                                {payment.payment_type}
-                              </Badge>
-                              <span className="font-medium tabular-nums">
-                                {formatPaiseToInr(payment.amount_paise)}
-                              </span>
-                              <Badge variant={badge.variant}>
-                                {badge.label}
-                              </Badge>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <Badge
+                                  variant={
+                                    payment.payment_type === "advance"
+                                      ? "info"
+                                      : "secondary"
+                                  }
+                                  className="capitalize"
+                                >
+                                  {payment.payment_type}
+                                </Badge>
+                                <span className="font-medium tabular-nums">
+                                  {formatPaiseToInr(payment.amount_paise)}
+                                </span>
+                                <Badge variant={badge.variant}>
+                                  {badge.label}
+                                </Badge>
+                              </div>
+                              <div className="min-w-0 text-muted-foreground tabular-nums">
+                                <span
+                                  translate="no"
+                                  className="break-all font-mono"
+                                >
+                                  {payment.provider_ref}
+                                </span>{" "}
+                                • {formatDateTime(payment.created_at)}
+                              </div>
                             </div>
-                            <div className="min-w-0 text-muted-foreground tabular-nums">
-                              <span
-                                translate="no"
-                                className="break-all font-mono"
-                              >
-                                {payment.provider_ref}
-                              </span>{" "}
-                              • {formatDateTime(payment.created_at)}
-                            </div>
+
+                            {attempts.length > 0 ? (
+                              <>
+                                <Separator />
+                                <div className="flex flex-col gap-1.5">
+                                  <div className="font-medium text-muted-foreground">
+                                    Attempts ({attempts.length})
+                                  </div>
+                                  <ul className="flex flex-col gap-1">
+                                    {attempts.map((attempt) => {
+                                      const attemptBadge =
+                                        getPaymentStatusBadge(attempt.status);
+                                      return (
+                                        <li
+                                          key={attempt.cfPaymentId}
+                                          className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1.5"
+                                        >
+                                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                            <Badge variant={attemptBadge.variant}>
+                                              {attemptBadge.label}
+                                            </Badge>
+                                            <span
+                                              translate="no"
+                                              className="break-all font-mono text-foreground"
+                                            >
+                                              CF #{attempt.cfPaymentId}
+                                            </span>
+                                            {attempt.paymentGroup ? (
+                                              <span className="text-muted-foreground uppercase">
+                                                {attempt.paymentGroup}
+                                              </span>
+                                            ) : null}
+                                          </div>
+                                          <span className="text-muted-foreground tabular-nums">
+                                            {formatDateTime(attempt.updatedAt)}
+                                          </span>
+                                        </li>
+                                      );
+                                    })}
+                                  </ul>
+                                </div>
+                              </>
+                            ) : null}
                           </div>
                         );
                       })}

@@ -121,6 +121,12 @@ export function getPaymentStatusMeta(status: string): {
       return { label: "Success", variant: "success" };
     case "PENDING":
       return { label: "Pending", variant: "warning" };
+    case "USER_DROPPED":
+      return { label: "User Dropped", variant: "secondary" };
+    case "CANCELLED":
+      return { label: "Cancelled", variant: "secondary" };
+    case "VOID":
+      return { label: "Void", variant: "secondary" };
     case "FAILED":
       return { label: "Failed", variant: "destructive" };
     default:
