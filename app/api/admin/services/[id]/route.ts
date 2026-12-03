@@ -44,8 +44,11 @@ const UpdateServiceBodySchema = z
       .number()
       .int("displayOrder must be an integer.")
       .optional(),
-    formSchema: z.array(z.unknown()).optional(),
+    formSchema: z
+      .union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+      .optional(),
     pricingRules: z.array(z.unknown()).optional(),
+    dsl: z.unknown().optional(),
   })
   .refine((data) => Object.values(data).some((value) => value !== undefined), {
     message: "At least one service field must be provided to update.",
@@ -108,18 +111,23 @@ export async function PATCH(
       updates.display_order = parsed.displayOrder;
     }
 
-    if (parsed.formSchema !== undefined || parsed.pricingRules !== undefined) {
+    if (
+      parsed.dsl !== undefined ||
+      parsed.formSchema !== undefined ||
+      parsed.pricingRules !== undefined
+    ) {
       const combinedFormSchema = parsed.formSchema ?? existing.form_schema;
       const combinedPricingRules =
         parsed.pricingRules ?? existing.pricing_rules;
       const validatedConfig = validateServiceConfig(
         combinedFormSchema,
-        combinedPricingRules
+        combinedPricingRules,
+        parsed.dsl
       );
-      if (parsed.formSchema !== undefined) {
+      if (parsed.dsl !== undefined || parsed.formSchema !== undefined) {
         updates.form_schema = validatedConfig.form_schema as unknown as Json;
       }
-      if (parsed.pricingRules !== undefined) {
+      if (parsed.dsl !== undefined || parsed.pricingRules !== undefined) {
         updates.pricing_rules =
           validatedConfig.pricing_rules as unknown as Json;
       }

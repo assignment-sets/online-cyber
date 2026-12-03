@@ -43,7 +43,9 @@ import {
 import {
   formatPaiseToInr,
   type FormFieldDefinition,
+  type SectionDefinition,
 } from "@/lib/domain/service-schema";
+import { getVisibleFieldKeys } from "@/lib/domain/visibility";
 import { cn } from "@/lib/utils";
 import type {
   FileUploadProgressStatus,
@@ -117,7 +119,18 @@ function createInitialFormData(
 ): Record<string, unknown> {
   const initial: Record<string, unknown> = {};
   for (const field of formSchema) {
-    initial[field.key] = field.type === "checkbox" ? false : "";
+    if (field.type === "info" || field.type === "file") {
+      continue;
+    }
+    if (field.defaultValue !== undefined) {
+      initial[field.key] = field.defaultValue;
+    } else if (field.type === "checkbox") {
+      initial[field.key] = false;
+    } else if (field.type === "multiselect") {
+      initial[field.key] = [];
+    } else {
+      initial[field.key] = "";
+    }
   }
   return initial;
 }
@@ -161,13 +174,24 @@ export function DynamicServiceForm({
   const [issuedSummary, setIssuedSummary] =
     useState<IssuedTokenSummary | null>(null);
 
+  const visibleKeys = useMemo(
+    () => getVisibleFieldKeys(service.formSchema, formData),
+    [service.formSchema, formData]
+  );
+
   const detailFields = useMemo(
-    () => service.formSchema.filter((field) => field.type !== "file"),
-    [service.formSchema]
+    () =>
+      service.formSchema.filter(
+        (field) => field.type !== "file" && visibleKeys.has(field.key)
+      ),
+    [service.formSchema, visibleKeys]
   );
   const fileFields = useMemo(
-    () => service.formSchema.filter((field) => field.type === "file"),
-    [service.formSchema]
+    () =>
+      service.formSchema.filter(
+        (field) => field.type === "file" && visibleKeys.has(field.key)
+      ),
+    [service.formSchema, visibleKeys]
   );
 
   const steps = useMemo(() => {
@@ -188,8 +212,15 @@ export function DynamicServiceForm({
 
   const pricing: PricingBreakdown = useMemo(() => {
     const sanitizedForPricing: Record<string, unknown> = {};
+    const fileCountsByField: Record<string, number> = {};
     for (const field of service.formSchema) {
+      if (field.type === "info") {
+        continue;
+      }
       if (field.type === "file") {
+        fileCountsByField[field.key] = (
+          selectedFilesByField[field.key] ?? []
+        ).length;
         continue;
       }
       const val = formData[field.key];
@@ -210,6 +241,7 @@ export function DynamicServiceForm({
         formSchema: service.formSchema,
         pricingRules: service.pricingRules,
         formData: sanitizedForPricing,
+        fileCountsByField,
       });
     } catch {
       return calculateRequestPricing({
@@ -219,7 +251,7 @@ export function DynamicServiceForm({
         formData: {},
       });
     }
-  }, [formData, service]);
+  }, [formData, selectedFilesByField, service]);
 
   function clearFieldError(key: string) {
     if (fieldErrors[key]) {
@@ -271,13 +303,17 @@ export function DynamicServiceForm({
 
     if (stepId === "details") {
       for (const field of detailFields) {
-        if (!field.required) {
+        if (field.type === "info" || !field.required) {
           continue;
         }
         const value = formData[field.key];
         if (field.type === "checkbox") {
           if (value !== true) {
             errors[field.key] = [`${field.label} is required.`];
+          }
+        } else if (field.type === "multiselect") {
+          if (!Array.isArray(value) || value.length === 0) {
+            errors[field.key] = [`Select at least one option for ${field.label}.`];
           }
         } else if (
           value === undefined ||
@@ -289,7 +325,7 @@ export function DynamicServiceForm({
       }
     } else if (stepId === "documents") {
       for (const field of fileFields) {
-        if (!field.required) {
+        if (field.type !== "file" || !field.required) {
           continue;
         }
         const attached = selectedFilesByField[field.key] ?? [];
@@ -400,7 +436,9 @@ export function DynamicServiceForm({
     setIsSubmitting(true);
 
     try {
-      const allSelectedFiles = Object.values(selectedFilesByField).flat();
+      const allSelectedFiles = Object.entries(selectedFilesByField)
+        .filter(([fieldKey]) => visibleKeys.has(fieldKey))
+        .flatMap(([, list]) => list);
 
       let initiation: PendingInitiationState | null = pendingInitiation;
 
@@ -408,7 +446,10 @@ export function DynamicServiceForm({
       if (!initiation) {
         const submissionFormData: Record<string, unknown> = {};
         for (const field of service.formSchema) {
-          if (field.type === "file") {
+          if (field.type === "file" || field.type === "info") {
+            continue;
+          }
+          if (!visibleKeys.has(field.key)) {
             continue;
           }
           const value = formData[field.key];
@@ -418,6 +459,10 @@ export function DynamicServiceForm({
             }
           } else if (field.type === "checkbox") {
             submissionFormData[field.key] = Boolean(value);
+          } else if (field.type === "multiselect") {
+            if (Array.isArray(value)) {
+              submissionFormData[field.key] = value;
+            }
           } else if (typeof value === "string") {
             submissionFormData[field.key] = value;
           }
@@ -644,6 +689,74 @@ export function DynamicServiceForm({
 
   const formLocked = isSubmitting || pendingAdvance !== null;
 
+  const serviceSections: SectionDefinition[] = service.sections ?? [];
+
+  function renderGroupedFields(fieldsList: FormFieldDefinition[]) {
+    const unsectioned = fieldsList.filter((f) => !f.sectionId);
+    const sectioned = serviceSections
+      .map((section) => ({
+        section,
+        fields: fieldsList.filter((f) => f.sectionId === section.id),
+      }))
+      .filter((group) => group.fields.length > 0);
+
+    const renderGrid = (items: FormFieldDefinition[]) => (
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+        {items.map((field) => (
+          <div
+            key={field.key}
+            className={cn(
+              field.width === "half" ? "sm:col-span-1" : "sm:col-span-2"
+            )}
+          >
+            <ServiceFieldRenderer
+              field={field}
+              value={formData[field.key]}
+              files={selectedFilesByField[field.key] ?? []}
+              uploadStatusByClientFileId={uploadStatusByClientFileId}
+              error={fieldErrors[field.key]?.[0]}
+              disabled={formLocked}
+              onValueChange={updateFieldValue}
+              onFilesChange={(key, nextFiles) => {
+                setSelectedFilesByField((prev) => ({
+                  ...prev,
+                  [key]: nextFiles,
+                }));
+                clearFieldError(key);
+                clearStaleInitiation();
+              }}
+            />
+          </div>
+        ))}
+      </div>
+    );
+
+    if (sectioned.length === 0) {
+      return renderGrid(fieldsList);
+    }
+
+    return (
+      <div className="flex flex-col gap-6">
+        {unsectioned.length > 0 ? renderGrid(unsectioned) : null}
+        {sectioned.map(({ section, fields: secFields }) => (
+          <section key={section.id} className="flex flex-col gap-3">
+            <div className="flex flex-col gap-0.5 border-b pb-2">
+              <h3 className="text-sm font-semibold text-foreground">
+                {section.title}
+              </h3>
+              {section.description ? (
+                <p className="text-xs text-muted-foreground">
+                  {section.description}
+                </p>
+              ) : null}
+            </div>
+            {renderGrid(secFields)}
+          </section>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <>
       <form
@@ -766,28 +879,7 @@ export function DynamicServiceForm({
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <FieldGroup>
-                    {detailFields.map((field) => (
-                      <ServiceFieldRenderer
-                        key={field.key}
-                        field={field}
-                        value={formData[field.key]}
-                        files={selectedFilesByField[field.key] ?? []}
-                        uploadStatusByClientFileId={uploadStatusByClientFileId}
-                        error={fieldErrors[field.key]?.[0]}
-                        disabled={formLocked}
-                        onValueChange={updateFieldValue}
-                        onFilesChange={(key, nextFiles) => {
-                          setSelectedFilesByField((prev) => ({
-                            ...prev,
-                            [key]: nextFiles,
-                          }));
-                          clearFieldError(key);
-                          clearStaleInitiation();
-                        }}
-                      />
-                    ))}
-                  </FieldGroup>
+                  <FieldGroup>{renderGroupedFields(detailFields)}</FieldGroup>
                 </CardContent>
               </Card>
             </div>
@@ -809,28 +901,7 @@ export function DynamicServiceForm({
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <FieldGroup>
-                    {fileFields.map((field) => (
-                      <ServiceFieldRenderer
-                        key={field.key}
-                        field={field}
-                        value={formData[field.key]}
-                        files={selectedFilesByField[field.key] ?? []}
-                        uploadStatusByClientFileId={uploadStatusByClientFileId}
-                        error={fieldErrors[field.key]?.[0]}
-                        disabled={formLocked}
-                        onValueChange={updateFieldValue}
-                        onFilesChange={(key, nextFiles) => {
-                          setSelectedFilesByField((prev) => ({
-                            ...prev,
-                            [key]: nextFiles,
-                          }));
-                          clearFieldError(key);
-                          clearStaleInitiation();
-                        }}
-                      />
-                    ))}
-                  </FieldGroup>
+                  <FieldGroup>{renderGroupedFields(fileFields)}</FieldGroup>
                 </CardContent>
               </Card>
             </div>

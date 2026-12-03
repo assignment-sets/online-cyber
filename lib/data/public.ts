@@ -2,10 +2,11 @@ import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/db/supabase-admin";
 import type { Database } from "@/lib/db/database.types";
 import {
-  FormFieldDefinitionSchema,
+  normalizeStoredFormSchema,
   PricingRuleDefinitionSchema,
   type FormFieldDefinition,
   type PricingRuleDefinition,
+  type SectionDefinition,
 } from "@/lib/domain/service-schema";
 
 export interface PublicShopSettings {
@@ -27,6 +28,7 @@ export interface PublicService {
   basePricePaise: number;
   estimatedTurnaround: string;
   displayOrder: number;
+  sections?: SectionDefinition[];
   formSchema: FormFieldDefinition[];
   pricingRules: PricingRuleDefinition[];
 }
@@ -50,7 +52,6 @@ type ServiceRow = Pick<
   | "pricing_rules"
 >;
 
-const FormSchemaArraySchema = z.array(FormFieldDefinitionSchema);
 const PricingRulesArraySchema = z.array(PricingRuleDefinitionSchema);
 
 function mapShopSettingsRow(row: ShopSettingsRow): PublicShopSettings {
@@ -66,7 +67,7 @@ function mapShopSettingsRow(row: ShopSettingsRow): PublicShopSettings {
 }
 
 function mapServiceRow(row: ServiceRow): PublicService {
-  const formSchema = FormSchemaArraySchema.parse(row.form_schema ?? []);
+  const normalized = normalizeStoredFormSchema(row.form_schema ?? []);
   const pricingRules = PricingRulesArraySchema.parse(row.pricing_rules ?? []);
 
   return {
@@ -78,7 +79,8 @@ function mapServiceRow(row: ServiceRow): PublicService {
     basePricePaise: row.base_price_paise,
     estimatedTurnaround: row.estimated_turnaround,
     displayOrder: row.display_order,
-    formSchema,
+    sections: normalized.sections,
+    formSchema: normalized.fields,
     pricingRules,
   };
 }

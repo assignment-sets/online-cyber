@@ -171,6 +171,10 @@ describe("service-schema", () => {
       maxFileSizeBytes: 5_000_000,
       maxFiles: 1,
     });
+    expect(validFileField.type).toBe("file");
+    if (validFileField.type !== "file") {
+      throw new Error("Expected file field");
+    }
     expect(validFileField.allowedMimeTypes).toEqual([
       "image/jpeg",
       "application/pdf",

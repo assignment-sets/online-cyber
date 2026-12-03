@@ -1,0 +1,1165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "sections": {
+      "default": [],
+      "maxItems": 20,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "collapsible": {
+            "type": "boolean"
+          },
+          "defaultCollapsed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "fields": {
+      "maxItems": 100,
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "sectionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "width": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half"
+                ]
+              },
+              "helpText": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "visibleWhen": {
+                "$ref": "#/$defs/__schema0"
+              },
+              "placeholder": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "type": {
+                "type": "string",
+                "const": "text"
+              },
+              "minLength": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "maxLength": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "min": {
+                "type": "number",
+                "minimum": 0
+              },
+              "max": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "pattern": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "patternMessage": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "transform": {
+                "type": "string",
+                "enum": [
+                  "trim",
+                  "uppercase",
+                  "lowercase"
+                ]
+              },
+              "defaultValue": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "label",
+              "required",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "sectionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "width": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half"
+                ]
+              },
+              "helpText": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "visibleWhen": {
+                "$ref": "#/$defs/__schema0"
+              },
+              "placeholder": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "type": {
+                "type": "string",
+                "const": "textarea"
+              },
+              "minLength": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "maxLength": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "min": {
+                "type": "number",
+                "minimum": 0
+              },
+              "max": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 12
+              },
+              "defaultValue": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "label",
+              "required",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "sectionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "width": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half"
+                ]
+              },
+              "helpText": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "visibleWhen": {
+                "$ref": "#/$defs/__schema0"
+              },
+              "placeholder": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "type": {
+                "type": "string",
+                "const": "number"
+              },
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              },
+              "step": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "integerOnly": {
+                "type": "boolean"
+              },
+              "defaultValue": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "key",
+              "label",
+              "required",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "sectionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "width": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half"
+                ]
+              },
+              "helpText": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "visibleWhen": {
+                "$ref": "#/$defs/__schema0"
+              },
+              "placeholder": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "type": {
+                "type": "string",
+                "const": "select"
+              },
+              "options": {
+                "minItems": 1,
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "defaultValue": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "label",
+              "required",
+              "type",
+              "options"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "sectionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "width": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half"
+                ]
+              },
+              "helpText": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "visibleWhen": {
+                "$ref": "#/$defs/__schema0"
+              },
+              "type": {
+                "type": "string",
+                "const": "checkbox"
+              },
+              "defaultValue": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "key",
+              "label",
+              "required",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "sectionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "width": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half"
+                ]
+              },
+              "helpText": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "visibleWhen": {
+                "$ref": "#/$defs/__schema0"
+              },
+              "type": {
+                "type": "string",
+                "const": "file"
+              },
+              "allowedMimeTypes": {
+                "minItems": 1,
+                "type": "array",
+                "items": {}
+              },
+              "maxFileSizeBytes": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 52428800
+              },
+              "minFiles": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "maxFiles": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 50
+              }
+            },
+            "required": [
+              "key",
+              "label",
+              "required",
+              "type",
+              "allowedMimeTypes",
+              "maxFileSizeBytes",
+              "maxFiles"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "sectionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "width": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half"
+                ]
+              },
+              "helpText": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "visibleWhen": {
+                "$ref": "#/$defs/__schema0"
+              },
+              "placeholder": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "type": {
+                "type": "string",
+                "const": "email"
+              },
+              "defaultValue": {
+                "type": "string",
+                "format": "email",
+                "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+              }
+            },
+            "required": [
+              "key",
+              "label",
+              "required",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "sectionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "width": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half"
+                ]
+              },
+              "helpText": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "visibleWhen": {
+                "$ref": "#/$defs/__schema0"
+              },
+              "placeholder": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "type": {
+                "type": "string",
+                "const": "phone"
+              },
+              "format": {
+                "type": "string",
+                "enum": [
+                  "any",
+                  "in_mobile"
+                ]
+              },
+              "defaultValue": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "label",
+              "required",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "sectionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "width": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half"
+                ]
+              },
+              "helpText": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "visibleWhen": {
+                "$ref": "#/$defs/__schema0"
+              },
+              "placeholder": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "type": {
+                "type": "string",
+                "const": "date"
+              },
+              "minDate": {
+                "type": "string"
+              },
+              "maxDate": {
+                "type": "string"
+              },
+              "defaultValue": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "label",
+              "required",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "sectionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "width": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half"
+                ]
+              },
+              "helpText": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "visibleWhen": {
+                "$ref": "#/$defs/__schema0"
+              },
+              "type": {
+                "type": "string",
+                "const": "radio"
+              },
+              "options": {
+                "minItems": 1,
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "vertical",
+                  "horizontal"
+                ]
+              },
+              "defaultValue": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "label",
+              "required",
+              "type",
+              "options"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "sectionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "width": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half"
+                ]
+              },
+              "helpText": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "visibleWhen": {
+                "$ref": "#/$defs/__schema0"
+              },
+              "type": {
+                "type": "string",
+                "const": "multiselect"
+              },
+              "options": {
+                "minItems": 1,
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "minSelected": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "maxSelected": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "defaultValue": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "key",
+              "label",
+              "required",
+              "type",
+              "options"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "sectionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "width": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half"
+                ]
+              },
+              "helpText": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "visibleWhen": {
+                "$ref": "#/$defs/__schema0"
+              },
+              "placeholder": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "type": {
+                "type": "string",
+                "const": "url"
+              },
+              "allowedProtocols": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "https",
+                    "http"
+                  ]
+                }
+              },
+              "defaultValue": {
+                "type": "string",
+                "format": "uri"
+              }
+            },
+            "required": [
+              "key",
+              "label",
+              "required",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "type": {
+                "type": "string",
+                "const": "info"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "body": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              "tone": {
+                "type": "string",
+                "enum": [
+                  "info",
+                  "warning",
+                  "note"
+                ]
+              },
+              "sectionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "width": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "half"
+                ]
+              },
+              "visibleWhen": {
+                "$ref": "#/$defs/__schema0"
+              }
+            },
+            "required": [
+              "key",
+              "type",
+              "title",
+              "body"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "pricingRules": {
+      "default": [],
+      "maxItems": 50,
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_-]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "type": "string",
+                "const": "per_unit"
+              },
+              "fieldKey": {
+                "type": "string",
+                "minLength": 1
+              },
+              "unitPricePaise": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type",
+              "fieldKey",
+              "unitPricePaise"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_-]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "type": "string",
+                "const": "option_surcharge"
+              },
+              "fieldKey": {
+                "type": "string",
+                "minLength": 1
+              },
+              "optionSurchargesPaise": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type",
+              "fieldKey",
+              "optionSurchargesPaise"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_-]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "type": "string",
+                "const": "boolean_surcharge"
+              },
+              "fieldKey": {
+                "type": "string",
+                "minLength": 1
+              },
+              "surchargePaise": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type",
+              "fieldKey",
+              "surchargePaise"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_-]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "type": "string",
+                "const": "per_file"
+              },
+              "fieldKey": {
+                "type": "string",
+                "minLength": 1
+              },
+              "unitPricePaise": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "type",
+              "fieldKey",
+              "unitPricePaise"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "version",
+    "sections",
+    "fields",
+    "pricingRules"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string",
+              "minLength": 1
+            },
+            "operator": {
+              "type": "string",
+              "enum": [
+                "eq",
+                "neq",
+                "in",
+                "not_in",
+                "contains",
+                "gt",
+                "gte",
+                "lt",
+                "lte",
+                "is_truthy",
+                "is_falsy"
+              ]
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "field",
+            "operator"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "all": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema0"
+              }
+            }
+          },
+          "required": [
+            "all"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "any": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema0"
+              }
+            }
+          },
+          "required": [
+            "any"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

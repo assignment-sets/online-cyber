@@ -2,9 +2,16 @@ import { NextResponse } from "next/server";
 import { z, ZodError, type ZodIssue } from "zod";
 import { AuthError } from "@/lib/auth/session";
 import {
+  SERVICE_DSL_VERSION,
   ServiceConfigSchema,
-  type ServiceConfig,
+  type PricingRuleDefinition,
+  type ServiceFormEnvelope,
 } from "@/lib/domain/service-schema";
+import {
+  toStoredServiceColumns,
+  validateServiceDsl,
+  type ServiceDslDiagnostic,
+} from "@/lib/domain/service-dsl";
 import { logger } from "@/lib/logger";
 
 export type FieldErrors = Record<string, string[]>;
@@ -94,13 +101,51 @@ export const ServiceSlugSchema = z
   );
 
 /**
- * Validates combined `formSchema` and `pricingRules` via `ServiceConfigSchema`,
- * remapping error paths back to camelCase (`formSchema`, `pricingRules`) for API responses.
+ * Error thrown when a submitted Service Schema DSL fails syntax, structural, or semantic validation.
+ */
+export class ServiceDslValidationError extends BadRequestError {
+  public readonly diagnostics: ServiceDslDiagnostic[];
+
+  constructor(diagnostics: ServiceDslDiagnostic[]) {
+    const first = diagnostics[0];
+    const fieldErrors: FieldErrors = {};
+    for (const d of diagnostics) {
+      const key = d.path || "_root";
+      if (!fieldErrors[key]) {
+        fieldErrors[key] = [];
+      }
+      fieldErrors[key].push(d.message);
+    }
+    super(first?.message ?? "Invalid service DSL configuration.", fieldErrors);
+    this.name = "ServiceDslValidationError";
+    this.diagnostics = diagnostics;
+  }
+}
+
+/**
+ * Validates combined `formSchema` (legacy array or v1 envelope) and `pricingRules`,
+ * or a unified `dsl` document, returning normalized database column payloads.
  */
 export function validateServiceConfig(
   formSchema: unknown,
-  pricingRules: unknown
-): ServiceConfig {
+  pricingRules: unknown,
+  dsl?: unknown
+): {
+  form_schema: ServiceFormEnvelope;
+  pricing_rules: PricingRuleDefinition[];
+} {
+  if (dsl !== undefined) {
+    const result = validateServiceDsl(dsl);
+    if (!result.ok) {
+      throw new ServiceDslValidationError(result.diagnostics);
+    }
+    const stored = toStoredServiceColumns(result.document);
+    return {
+      form_schema: stored.formSchema,
+      pricing_rules: stored.pricingRules,
+    };
+  }
+
   const result = ServiceConfigSchema.safeParse({
     form_schema: formSchema,
     pricing_rules: pricingRules,
@@ -123,7 +168,20 @@ export function validateServiceConfig(
     throw new ZodError(mappedIssues);
   }
 
-  return result.data;
+  const normalizedEnvelope: ServiceFormEnvelope = Array.isArray(
+    result.data.form_schema
+  )
+    ? {
+        version: SERVICE_DSL_VERSION,
+        sections: [],
+        fields: result.data.form_schema,
+      }
+    : result.data.form_schema;
+
+  return {
+    form_schema: normalizedEnvelope,
+    pricing_rules: result.data.pricing_rules,
+  };
 }
 
 /**
@@ -132,6 +190,17 @@ export function validateServiceConfig(
 export function handleAdminRouteError(err: unknown): NextResponse {
   if (err instanceof AuthError) {
     return NextResponse.json({ error: err.message }, { status: err.status });
+  }
+
+  if (err instanceof ServiceDslValidationError) {
+    return NextResponse.json(
+      {
+        error: err.message,
+        ...(err.fieldErrors ? { fieldErrors: err.fieldErrors } : {}),
+        diagnostics: err.diagnostics,
+      },
+      { status: 400 }
+    );
   }
 
   if (err instanceof ZodError) {

@@ -39,8 +39,9 @@ const CreateServiceBodySchema = z.object({
     .number()
     .int("displayOrder must be an integer.")
     .default(0),
-  formSchema: z.array(z.unknown()).default([]),
+  formSchema: z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())]).default([]),
   pricingRules: z.array(z.unknown()).default([]),
+  dsl: z.unknown().optional(),
 });
 
 /**
@@ -81,7 +82,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     const parsed = CreateServiceBodySchema.parse(body);
     const validatedConfig = validateServiceConfig(
       parsed.formSchema,
-      parsed.pricingRules
+      parsed.pricingRules,
+      parsed.dsl
     );
 
     const supabase = getSupabaseAdmin();

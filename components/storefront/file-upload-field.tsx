@@ -37,7 +37,7 @@ export type FileUploadProgressStatus =
   | "failed";
 
 interface FileUploadFieldProps {
-  field: FormFieldDefinition;
+  field: Extract<FormFieldDefinition, { type: "file" }>;
   files: SelectedLocalFile[];
   onFilesChange: (next: SelectedLocalFile[]) => void;
   uploadStatusByClientFileId?: Record<string, FileUploadProgressStatus>;

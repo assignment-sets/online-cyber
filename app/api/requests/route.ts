@@ -124,11 +124,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const fileCountsByField: Record<string, number> = {};
+    for (const file of validation.files) {
+      fileCountsByField[file.fieldKey] =
+        (fileCountsByField[file.fieldKey] ?? 0) + 1;
+    }
+
     const pricing = calculateRequestPricing({
       basePricePaise: service.basePricePaise,
       formSchema: service.formSchema,
       pricingRules: service.pricingRules,
       formData: validation.normalizedFormData,
+      fileCountsByField,
     });
 
     const submittedWhileClosed = !shop.isOpen;

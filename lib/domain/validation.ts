@@ -6,6 +6,11 @@ import {
   type PendingFileDescriptor,
   type UploadedFileMetadata,
 } from "./service-schema";
+import {
+  getVisibleFieldKeys,
+  isValidIsoCalendarDate,
+  resolveDateToken,
+} from "./visibility";
 
 export type FieldErrors = Record<string, string[]>;
 
@@ -18,7 +23,7 @@ export interface FileUploadRequestInput {
 }
 
 export type FileUploadValidationResult =
-  | { ok: true; field: FormFieldDefinition }
+  | { ok: true; field: Extract<FormFieldDefinition, { type: "file" }> }
   | { ok: false; message: string; fieldErrors: FieldErrors };
 
 export interface WorkRequestSubmissionPayload {
@@ -62,6 +67,7 @@ export type WorkRequestInitiationValidationResult =
   | { ok: false; fieldErrors: FieldErrors };
 
 const PHONE_ALLOWED_CHARS_REGEX = /^[+\d\s().-]+$/;
+const INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
 const emailSchema = z.string().email();
 const MAX_NOTE_LENGTH = 2000;
 
@@ -78,13 +84,17 @@ function addFieldError(
   }
 }
 
-function normalizeOptionalString(value: string | null | undefined): string | null {
+function normalizeOptionalString(
+  value: string | null | undefined
+): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function normalizeAllowedMimes(field: FormFieldDefinition): Set<string> {
+function normalizeAllowedMimes(
+  field: Extract<FormFieldDefinition, { type: "file" }>
+): Set<string> {
   return new Set(
     (field.allowedMimeTypes ?? []).map((mime) => mime.trim().toLowerCase())
   );
@@ -98,7 +108,8 @@ export function validateFileUploadRequest(
   input: FileUploadRequestInput
 ): FileUploadValidationResult {
   const fieldErrors: FieldErrors = {};
-  const fieldKey = typeof input.fieldKey === "string" ? input.fieldKey.trim() : "";
+  const fieldKey =
+    typeof input.fieldKey === "string" ? input.fieldKey.trim() : "";
 
   if (!fieldKey) {
     addFieldError(fieldErrors, "fieldKey", "File field key is required.");
@@ -174,7 +185,8 @@ export function validateFileUploadRequest(
   }
 
   if (Object.keys(fieldErrors).length > 0) {
-    const firstMessage = Object.values(fieldErrors)[0]?.[0] ?? "Invalid file upload request.";
+    const firstMessage =
+      Object.values(fieldErrors)[0]?.[0] ?? "Invalid file upload request.";
     return { ok: false, message: firstMessage, fieldErrors };
   }
 
@@ -231,7 +243,7 @@ function validateAndNormalizeContact(
 }
 
 function validateTextField(
-  field: FormFieldDefinition,
+  field: Extract<FormFieldDefinition, { type: "text" | "textarea" }>,
   rawValue: unknown,
   fieldErrors: FieldErrors
 ): string | undefined {
@@ -247,34 +259,60 @@ function validateTextField(
     return undefined;
   }
 
-  const trimmed = rawValue.trim();
-  if (trimmed.length === 0) {
+  let normalized = rawValue.trim();
+  if (field.type === "text") {
+    if (field.transform === "uppercase") {
+      normalized = normalized.toUpperCase();
+    } else if (field.transform === "lowercase") {
+      normalized = normalized.toLowerCase();
+    }
+  }
+
+  if (normalized.length === 0) {
     if (field.required) {
       addFieldError(fieldErrors, field.key, `${field.label} is required.`);
     }
     return undefined;
   }
 
-  if (field.min !== undefined && trimmed.length < field.min) {
+  const minLen = field.minLength ?? field.min;
+  const maxLen = field.maxLength ?? field.max;
+
+  if (minLen !== undefined && normalized.length < minLen) {
     addFieldError(
       fieldErrors,
       field.key,
-      `${field.label} must be at least ${field.min} characters.`
+      `${field.label} must be at least ${minLen} characters.`
     );
   }
-  if (field.max !== undefined && trimmed.length > field.max) {
+  if (maxLen !== undefined && normalized.length > maxLen) {
     addFieldError(
       fieldErrors,
       field.key,
-      `${field.label} must be at most ${field.max} characters.`
+      `${field.label} must be at most ${maxLen} characters.`
     );
   }
 
-  return trimmed;
+  if (field.type === "text" && field.pattern) {
+    try {
+      const regex = new RegExp(field.pattern);
+      if (!regex.test(normalized)) {
+        addFieldError(
+          fieldErrors,
+          field.key,
+          field.patternMessage ?? `${field.label} does not match the required format.`
+        );
+      }
+    } catch {
+      // Invalid regex should already be blocked by DSL validation
+    }
+  }
+
+  return normalized;
 }
 
 function validateNumberField(
-  field: FormFieldDefinition,
+  field: Extract<FormFieldDefinition, { type: "number" }>,
   rawValue: unknown,
   fieldErrors: FieldErrors
 ): number | undefined {
@@ -315,6 +353,14 @@ function validateNumberField(
     return undefined;
   }
 
+  if (field.integerOnly && !Number.isInteger(parsed)) {
+    addFieldError(
+      fieldErrors,
+      field.key,
+      `${field.label} must be a whole number.`
+    );
+  }
+
   if (field.min !== undefined && parsed < field.min) {
     addFieldError(
       fieldErrors,
@@ -334,8 +380,8 @@ function validateNumberField(
   return parsed;
 }
 
-function validateSelectField(
-  field: FormFieldDefinition,
+function validateSingleChoiceField(
+  field: Extract<FormFieldDefinition, { type: "select" | "radio" }>,
   rawValue: unknown,
   fieldErrors: FieldErrors
 ): string | undefined {
@@ -347,7 +393,11 @@ function validateSelectField(
   }
 
   if (typeof rawValue !== "string") {
-    addFieldError(fieldErrors, field.key, `${field.label} must be a string option.`);
+    addFieldError(
+      fieldErrors,
+      field.key,
+      `${field.label} must be a string option.`
+    );
     return undefined;
   }
 
@@ -364,8 +414,90 @@ function validateSelectField(
   return rawValue;
 }
 
+function validateMultiselectField(
+  field: Extract<FormFieldDefinition, { type: "multiselect" }>,
+  rawValue: unknown,
+  fieldErrors: FieldErrors
+): string[] | undefined {
+  if (rawValue === undefined || rawValue === null) {
+    if (field.required || (field.minSelected ?? 0) > 0) {
+      addFieldError(fieldErrors, field.key, `${field.label} is required.`);
+    }
+    return undefined;
+  }
+
+  if (!Array.isArray(rawValue)) {
+    addFieldError(
+      fieldErrors,
+      field.key,
+      `${field.label} must be a list of selected options.`
+    );
+    return undefined;
+  }
+
+  const validOptions = new Set(field.options);
+  const selectedSet = new Set<string>();
+  for (const item of rawValue) {
+    if (typeof item !== "string" || !validOptions.has(item)) {
+      addFieldError(
+        fieldErrors,
+        field.key,
+        `${field.label} contains invalid option "${String(item)}".`
+      );
+      continue;
+    }
+    selectedSet.add(item);
+  }
+
+  // Preserve canonical option order
+  const normalized = field.options.filter((opt) => selectedSet.has(opt));
+
+  if (normalized.length === 0) {
+    if (field.required) {
+      addFieldError(
+        fieldErrors,
+        field.key,
+        `Select at least one option for ${field.label}.`
+      );
+      return undefined;
+    }
+    if (field.minSelected !== undefined && field.minSelected > 0) {
+      addFieldError(
+        fieldErrors,
+        field.key,
+        `${field.label} requires at least ${field.minSelected} selection(s).`
+      );
+      return undefined;
+    }
+    return [];
+  }
+
+  if (
+    field.minSelected !== undefined &&
+    normalized.length < field.minSelected
+  ) {
+    addFieldError(
+      fieldErrors,
+      field.key,
+      `${field.label} requires at least ${field.minSelected} selection(s).`
+    );
+  }
+  if (
+    field.maxSelected !== undefined &&
+    normalized.length > field.maxSelected
+  ) {
+    addFieldError(
+      fieldErrors,
+      field.key,
+      `${field.label} allows at most ${field.maxSelected} selection(s).`
+    );
+  }
+
+  return normalized;
+}
+
 function validateCheckboxField(
-  field: FormFieldDefinition,
+  field: Extract<FormFieldDefinition, { type: "checkbox" }>,
   rawValue: unknown,
   fieldErrors: FieldErrors
 ): boolean {
@@ -388,8 +520,220 @@ function validateCheckboxField(
   return rawValue;
 }
 
+function validateEmailField(
+  field: Extract<FormFieldDefinition, { type: "email" }>,
+  rawValue: unknown,
+  fieldErrors: FieldErrors
+): string | undefined {
+  if (rawValue === undefined || rawValue === null) {
+    if (field.required) {
+      addFieldError(fieldErrors, field.key, `${field.label} is required.`);
+    }
+    return undefined;
+  }
+
+  if (typeof rawValue !== "string") {
+    addFieldError(fieldErrors, field.key, `${field.label} must be an email address.`);
+    return undefined;
+  }
+
+  const normalized = rawValue.trim().toLowerCase();
+  if (normalized.length === 0) {
+    if (field.required) {
+      addFieldError(fieldErrors, field.key, `${field.label} is required.`);
+    }
+    return undefined;
+  }
+
+  if (!emailSchema.safeParse(normalized).success) {
+    addFieldError(
+      fieldErrors,
+      field.key,
+      `Enter a valid email address for ${field.label}.`
+    );
+    return undefined;
+  }
+
+  return normalized;
+}
+
+function validatePhoneField(
+  field: Extract<FormFieldDefinition, { type: "phone" }>,
+  rawValue: unknown,
+  fieldErrors: FieldErrors
+): string | undefined {
+  if (rawValue === undefined || rawValue === null) {
+    if (field.required) {
+      addFieldError(fieldErrors, field.key, `${field.label} is required.`);
+    }
+    return undefined;
+  }
+
+  if (typeof rawValue !== "string") {
+    addFieldError(fieldErrors, field.key, `${field.label} must be a phone number.`);
+    return undefined;
+  }
+
+  const trimmed = rawValue.trim();
+  if (trimmed.length === 0) {
+    if (field.required) {
+      addFieldError(fieldErrors, field.key, `${field.label} is required.`);
+    }
+    return undefined;
+  }
+
+  if (!PHONE_ALLOWED_CHARS_REGEX.test(trimmed)) {
+    addFieldError(
+      fieldErrors,
+      field.key,
+      `Enter a valid phone number for ${field.label}.`
+    );
+    return undefined;
+  }
+
+  const digitsOnly = trimmed.replace(/\D/g, "");
+  if (field.format === "in_mobile") {
+    let tenDigits = digitsOnly;
+    if (tenDigits.length === 12 && tenDigits.startsWith("91")) {
+      tenDigits = tenDigits.slice(2);
+    } else if (tenDigits.length === 11 && tenDigits.startsWith("0")) {
+      tenDigits = tenDigits.slice(1);
+    }
+    if (!INDIAN_MOBILE_REGEX.test(tenDigits)) {
+      addFieldError(
+        fieldErrors,
+        field.key,
+        `${field.label} must be a valid 10-digit Indian mobile number.`
+      );
+      return undefined;
+    }
+    return tenDigits;
+  }
+
+  if (digitsOnly.length < 7 || digitsOnly.length > 15) {
+    addFieldError(
+      fieldErrors,
+      field.key,
+      `${field.label} must contain between 7 and 15 digits.`
+    );
+    return undefined;
+  }
+
+  return trimmed;
+}
+
+function validateDateField(
+  field: Extract<FormFieldDefinition, { type: "date" }>,
+  rawValue: unknown,
+  fieldErrors: FieldErrors
+): string | undefined {
+  if (rawValue === undefined || rawValue === null) {
+    if (field.required) {
+      addFieldError(fieldErrors, field.key, `${field.label} is required.`);
+    }
+    return undefined;
+  }
+
+  if (typeof rawValue !== "string") {
+    addFieldError(fieldErrors, field.key, `${field.label} must be a YYYY-MM-DD date.`);
+    return undefined;
+  }
+
+  const trimmed = rawValue.trim();
+  if (trimmed.length === 0) {
+    if (field.required) {
+      addFieldError(fieldErrors, field.key, `${field.label} is required.`);
+    }
+    return undefined;
+  }
+
+  if (!isValidIsoCalendarDate(trimmed)) {
+    addFieldError(
+      fieldErrors,
+      field.key,
+      `${field.label} must be a valid date in YYYY-MM-DD format.`
+    );
+    return undefined;
+  }
+
+  if (field.minDate) {
+    const minResolved = resolveDateToken(field.minDate);
+    if (trimmed < minResolved) {
+      addFieldError(
+        fieldErrors,
+        field.key,
+        `${field.label} must be on or after ${minResolved}.`
+      );
+    }
+  }
+
+  if (field.maxDate) {
+    const maxResolved = resolveDateToken(field.maxDate);
+    if (trimmed > maxResolved) {
+      addFieldError(
+        fieldErrors,
+        field.key,
+        `${field.label} must be on or before ${maxResolved}.`
+      );
+    }
+  }
+
+  return trimmed;
+}
+
+function validateUrlField(
+  field: Extract<FormFieldDefinition, { type: "url" }>,
+  rawValue: unknown,
+  fieldErrors: FieldErrors
+): string | undefined {
+  if (rawValue === undefined || rawValue === null) {
+    if (field.required) {
+      addFieldError(fieldErrors, field.key, `${field.label} is required.`);
+    }
+    return undefined;
+  }
+
+  if (typeof rawValue !== "string") {
+    addFieldError(fieldErrors, field.key, `${field.label} must be a valid URL.`);
+    return undefined;
+  }
+
+  const trimmed = rawValue.trim();
+  if (trimmed.length === 0) {
+    if (field.required) {
+      addFieldError(fieldErrors, field.key, `${field.label} is required.`);
+    }
+    return undefined;
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(trimmed);
+  } catch {
+    addFieldError(
+      fieldErrors,
+      field.key,
+      `Enter a valid URL (including https://) for ${field.label}.`
+    );
+    return undefined;
+  }
+
+  const allowedProtocols = field.allowedProtocols ?? ["https", "http"];
+  const proto = parsedUrl.protocol.replace(/:$/, "").toLowerCase();
+  if (!allowedProtocols.includes(proto as "https" | "http")) {
+    addFieldError(
+      fieldErrors,
+      field.key,
+      `${field.label} must use ${allowedProtocols.join(" or ")} protocol.`
+    );
+    return undefined;
+  }
+
+  return trimmed;
+}
+
 function validateFilesForField(
-  field: FormFieldDefinition,
+  field: Extract<FormFieldDefinition, { type: "file" }>,
   fieldFiles: Array<{
     mimeType: string;
     originalFilename: string;
@@ -398,6 +742,7 @@ function validateFilesForField(
   fieldErrors: FieldErrors
 ): void {
   const maxFiles = field.maxFiles ?? 1;
+  const minFiles = field.minFiles ?? (field.required ? 1 : 0);
   const maxBytes = field.maxFileSizeBytes ?? 0;
   const allowedMimes = normalizeAllowedMimes(field);
 
@@ -408,6 +753,20 @@ function validateFilesForField(
       `At least one file is required for ${field.label}.`
     );
     return;
+  }
+
+  if (fieldFiles.length > 0 && fieldFiles.length < minFiles) {
+    addFieldError(
+      fieldErrors,
+      field.key,
+      `${field.label} requires at least ${minFiles} file(s).`
+    );
+  } else if (field.minFiles !== undefined && field.minFiles > 0 && fieldFiles.length < field.minFiles) {
+    addFieldError(
+      fieldErrors,
+      field.key,
+      `${field.label} requires at least ${field.minFiles} file(s).`
+    );
   }
 
   if (fieldFiles.length > maxFiles) {
@@ -491,10 +850,20 @@ function validateWorkRequestCore<
     schemaByKey.set(field.key, field);
   }
 
+  const visibleKeys = getVisibleFieldKeys(serviceFormSchema, formData);
+
   for (const key of Object.keys(formData)) {
     const field = schemaByKey.get(key);
     if (!field) {
       addFieldError(fieldErrors, key, `Unknown form field "${key}".`);
+    } else if (field.type === "info") {
+      if (formData[key] !== undefined && formData[key] !== null && formData[key] !== "") {
+        addFieldError(
+          fieldErrors,
+          key,
+          `Display block "${key}" does not accept submitted values.`
+        );
+      }
     } else if (
       field.type === "file" &&
       formData[key] !== undefined &&
@@ -548,6 +917,15 @@ function validateWorkRequestCore<
       continue;
     }
 
+    if (!visibleKeys.has(file.fieldKey)) {
+      addFieldError(
+        fieldErrors,
+        file.fieldKey,
+        `File field "${targetField.label}" is not active for the current selections.`
+      );
+      continue;
+    }
+
     const dedupeVal = options.getDedupeKey(file);
     if (seenDedupeKeys.has(dedupeVal)) {
       addFieldError(
@@ -571,6 +949,15 @@ function validateWorkRequestCore<
   const normalizedFormData: Record<string, unknown> = {};
 
   for (const field of serviceFormSchema) {
+    if (field.type === "info") {
+      continue;
+    }
+
+    // Hidden fields bypass required/type validation and are omitted from normalizedFormData
+    if (!visibleKeys.has(field.key)) {
+      continue;
+    }
+
     const rawValue = Object.hasOwn(formData, field.key)
       ? formData[field.key]
       : undefined;
@@ -591,9 +978,25 @@ function validateWorkRequestCore<
         }
         break;
       }
-      case "select": {
-        const normalized = validateSelectField(field, rawValue, fieldErrors);
+      case "select":
+      case "radio": {
+        const normalized = validateSingleChoiceField(
+          field,
+          rawValue,
+          fieldErrors
+        );
         if (normalized !== undefined) {
+          normalizedFormData[field.key] = normalized;
+        }
+        break;
+      }
+      case "multiselect": {
+        const normalized = validateMultiselectField(
+          field,
+          rawValue,
+          fieldErrors
+        );
+        if (normalized !== undefined && normalized.length > 0) {
           normalizedFormData[field.key] = normalized;
         }
         break;
@@ -604,6 +1007,34 @@ function validateWorkRequestCore<
           rawValue,
           fieldErrors
         );
+        break;
+      }
+      case "email": {
+        const normalized = validateEmailField(field, rawValue, fieldErrors);
+        if (normalized !== undefined) {
+          normalizedFormData[field.key] = normalized;
+        }
+        break;
+      }
+      case "phone": {
+        const normalized = validatePhoneField(field, rawValue, fieldErrors);
+        if (normalized !== undefined) {
+          normalizedFormData[field.key] = normalized;
+        }
+        break;
+      }
+      case "date": {
+        const normalized = validateDateField(field, rawValue, fieldErrors);
+        if (normalized !== undefined) {
+          normalizedFormData[field.key] = normalized;
+        }
+        break;
+      }
+      case "url": {
+        const normalized = validateUrlField(field, rawValue, fieldErrors);
+        if (normalized !== undefined) {
+          normalizedFormData[field.key] = normalized;
+        }
         break;
       }
       case "file": {

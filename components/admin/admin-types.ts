@@ -9,9 +9,14 @@ import type { WorkRequestStatus } from "@/lib/domain/retention";
 import type { WorkloadPeriod } from "@/lib/domain/work-aging";
 import {
   formatPaiseToInr,
+  safeNormalizeStoredFormSchema,
   type FormFieldDefinition,
   type PricingRuleDefinition,
 } from "@/lib/domain/service-schema";
+import {
+  fromStoredServiceColumns,
+  type ServiceDslDocument,
+} from "@/lib/domain/service-dsl";
 
 export { formatPaiseToInr };
 export type { WorkRequestStatus, WorkloadPeriod };
@@ -222,16 +227,20 @@ export function keyifyLabel(value: string): string {
 }
 
 /**
- * Safely parses `services.form_schema` JSON into typed form field definitions.
+ * Safely parses `services.form_schema` JSON (legacy array or v1 DSL envelope) into typed form field definitions.
  */
 export function parseServiceFormSchema(raw: Json): FormFieldDefinition[] {
-  if (!Array.isArray(raw)) {
-    return [];
-  }
-  return raw.filter(
-    (item): item is FormFieldDefinition =>
-      Boolean(item) && typeof item === "object" && !Array.isArray(item)
-  );
+  return safeNormalizeStoredFormSchema(raw).fields;
+}
+
+/**
+ * Safely hydrates a full canonical ServiceDslDocument from stored `form_schema` and `pricing_rules`.
+ */
+export function parseServiceDsl(
+  formSchemaRaw: Json,
+  pricingRulesRaw: Json
+): ServiceDslDocument {
+  return fromStoredServiceColumns(formSchemaRaw, pricingRulesRaw);
 }
 
 /**
