@@ -2,16 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import type { Json } from "@/lib/db/database.types";
 import { getSupabaseAdmin } from "@/lib/db/supabase-admin";
-import { generateWorkToken } from "@/lib/domain/tokens";
 import type { FieldErrors } from "@/lib/domain/validation";
 import { logger } from "@/lib/logger";
+import { getServiceNameFromSnapshot } from "@/lib/notifications/staff-events";
 import {
-  dispatchStaffEventInBackground,
-  getServiceNameFromSnapshot,
-} from "@/lib/notifications/staff-events";
-import { getPaymentProvider } from "@/lib/payments";
-
-const MAX_TOKEN_UPDATE_ATTEMPTS = 5;
+  applySuccessfulWorkRequestPayment,
+  createCashfreeUpiOrder,
+  getConfiguredPaymentProviderName,
+  getPaymentProvider,
+  resolveAppBaseUrl,
+} from "@/lib/payments";
 
 const CheckoutBodySchema = z.object({
   requestId: z.string().uuid("requestId must be a valid UUID."),
@@ -32,21 +32,17 @@ function toFieldErrors(issues: z.ZodIssue[]): FieldErrors {
   return fieldErrors;
 }
 
-function isTokenUniqueCollision(error: {
-  code?: string;
-  message?: string;
-  details?: string | null;
-}): boolean {
-  if (error.code !== "23505") {
-    return false;
-  }
-  const combined = `${error.message ?? ""} ${error.details ?? ""}`.toLowerCase();
-  return combined.includes("token");
+function buildCashfreeOrderId(requestId: string): string {
+  const compactReq = requestId.replace(/-/g, "").slice(0, 12);
+  const entropy = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+  return `oc_${compactReq}_${entropy}`;
 }
 
 /**
- * POST /api/payments/checkout — Executes a one-time advance, balance, or full checkout
- * through the configured PaymentProvider, records the payment, and updates request state.
+ * POST /api/payments/checkout — Initiates or executes a one-time advance, balance, or full checkout.
+ * - In "mock" mode: deterministically completes synchronously.
+ * - In "cashfree" mode: computes dynamic amount server-side, creates a UPI-only Cashfree order,
+ *   records a PENDING payment row, and returns paymentSessionId for the browser Drop-in modal.
  */
 export async function POST(request: NextRequest) {
   let rawBody: unknown;
@@ -77,7 +73,7 @@ export async function POST(request: NextRequest) {
     const { data: workRequest, error: fetchError } = await supabase
       .from("work_requests")
       .select(
-        "id, token, status, service_snapshot, total_amount_paise, advance_required_paise, amount_paid_paise, files_purged_at"
+        "id, token, status, service_snapshot, customer_phone, customer_email, total_amount_paise, advance_required_paise, amount_paid_paise, files_purged_at"
       )
       .eq("id", requestId)
       .maybeSingle();
@@ -127,6 +123,64 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const providerName = getConfiguredPaymentProviderName();
+
+    if (providerName === "cashfree") {
+      const orderId = buildCashfreeOrderId(requestId);
+      const baseUrl = resolveAppBaseUrl();
+      const serviceName = getServiceNameFromSnapshot(
+        workRequest.service_snapshot
+      );
+
+      const order = await createCashfreeUpiOrder({
+        orderId,
+        amountPaise,
+        customerId: requestId,
+        customerPhone: workRequest.customer_phone,
+        customerEmail: workRequest.customer_email,
+        notifyUrl: baseUrl ? `${baseUrl}/api/payments/webhook` : null,
+        returnUrl: baseUrl
+          ? `${baseUrl}/track?order_id=${encodeURIComponent(orderId)}`
+          : null,
+        orderNote: `${serviceName} (${paymentType})`,
+      });
+
+      const { error: pendingInsertError } = await supabase
+        .from("payments")
+        .insert({
+          request_id: requestId,
+          payment_type: paymentType,
+          provider: "cashfree",
+          provider_ref: order.orderId,
+          amount_paise: amountPaise,
+          status: "PENDING",
+          completed_at: null,
+          metadata: {
+            cf_order_id: order.cfOrderId,
+            payment_session_id: order.paymentSessionId,
+            environment: order.environment,
+            payment_methods: "upi",
+          } as Json,
+        });
+
+      if (pendingInsertError) {
+        throw new Error(
+          `Failed to record pending Cashfree payment: ${pendingInsertError.message}`
+        );
+      }
+
+      return NextResponse.json(
+        {
+          status: "PENDING",
+          provider: "cashfree",
+          orderId: order.orderId,
+          paymentSessionId: order.paymentSessionId,
+          environment: order.environment,
+        },
+        { status: 200 }
+      );
+    }
+
     const result = await getPaymentProvider().processOneTimeCheckout({
       requestId,
       paymentType,
@@ -165,92 +219,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const updatedAmountPaidPaise = workRequest.amount_paid_paise + amountPaise;
+    const payload = await applySuccessfulWorkRequestPayment({
+      workRequest,
+      paymentType,
+      amountPaise,
+      paymentRef: result.providerRef,
+    });
 
-    if (paymentType === "advance") {
-      let issuedToken: string | null = null;
-
-      for (let attempt = 0; attempt < MAX_TOKEN_UPDATE_ATTEMPTS; attempt += 1) {
-        const candidateToken = generateWorkToken();
-        const { error: updateError } = await supabase
-          .from("work_requests")
-          .update({
-            token: candidateToken,
-            status: "PENDING",
-            amount_paid_paise: updatedAmountPaidPaise,
-            files_expire_at: null,
-          })
-          .eq("id", requestId);
-
-        if (!updateError) {
-          issuedToken = candidateToken;
-          break;
-        }
-
-        if (!isTokenUniqueCollision(updateError)) {
-          throw new Error(
-            `Failed to finalize advance payment: ${updateError.message}`
-          );
-        }
-      }
-
-      if (!issuedToken) {
-        throw new Error(
-          "Failed to generate a unique work token after advance payment."
-        );
-      }
-
-      const balanceDuePaise = Math.max(
-        0,
-        workRequest.total_amount_paise - updatedAmountPaidPaise
-      );
-
-      dispatchStaffEventInBackground({
-        type: "WORK_SUBMITTED",
-        requestId,
-        token: issuedToken,
-        serviceName: getServiceNameFromSnapshot(workRequest.service_snapshot),
-      });
-
-      return NextResponse.json(
-        {
-          status: "SUCCESS",
-          paymentRef: result.providerRef,
-          token: issuedToken,
-          requestStatus: "PENDING",
-          totalAmountPaise: workRequest.total_amount_paise,
-          amountPaidPaise: updatedAmountPaidPaise,
-          balanceDuePaise,
-        },
-        { status: 200 }
-      );
-    }
-
-    const { error: balanceUpdateError } = await supabase
-      .from("work_requests")
-      .update({
-        amount_paid_paise: updatedAmountPaidPaise,
-      })
-      .eq("id", requestId);
-
-    if (balanceUpdateError) {
-      throw new Error(
-        `Failed to update request paid amount: ${balanceUpdateError.message}`
-      );
-    }
-
-    return NextResponse.json(
-      {
-        status: "SUCCESS",
-        paymentRef: result.providerRef,
-        token: workRequest.token,
-        requestStatus: workRequest.status,
-        totalAmountPaise: workRequest.total_amount_paise,
-        amountPaidPaise: updatedAmountPaidPaise,
-        balanceDuePaise: 0,
-      },
-      { status: 200 }
-    );
+    return NextResponse.json(payload, { status: 200 });
   } catch (error) {
     logger.error("Payment checkout failed", {
       requestId,

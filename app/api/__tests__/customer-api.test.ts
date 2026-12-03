@@ -446,6 +446,7 @@ function seedDefaultDb(): void {
 }
 
 beforeEach(() => {
+  process.env.PAYMENT_PROVIDER = "mock";
   seedDefaultDb();
 });
 

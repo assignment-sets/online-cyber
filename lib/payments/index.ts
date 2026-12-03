@@ -1,22 +1,59 @@
 import { MockPaymentProvider } from "./mock-provider";
-import type { PaymentProvider } from "./types";
+import type { ConfiguredPaymentProvider, PaymentProvider } from "./types";
 
 export type {
+  CashfreeEnvironment,
+  CashfreeOrderInitPayload,
   CheckoutRequest,
   CheckoutResult,
+  CheckoutSuccessPayload,
+  ConfiguredPaymentProvider,
   PaymentOutcome,
   PaymentProvider,
   PaymentType,
 } from "./types";
 export { MockPaymentProvider } from "./mock-provider";
+export type { CashfreePaymentAttempt } from "./cashfree-client";
+export {
+  createCashfreeClient,
+  createCashfreeUpiOrder,
+  fetchCashfreeOrder,
+  fetchCashfreeOrderPayments,
+  getCashfreeEnv,
+  paiseToInrAmount,
+  resolveAppBaseUrl,
+  sanitizeCustomerPhone,
+  verifyCashfreeWebhookSignature,
+} from "./cashfree-client";
+export {
+  applySuccessfulWorkRequestPayment,
+  finalizeCashfreePayment,
+} from "./finalize";
 
 /**
- * Resolves the configured PaymentProvider based on PAYMENT_PROVIDER env var.
- * Defaults to "mock" when PAYMENT_PROVIDER is unset or empty.
+ * Resolves the configured payment provider name from PAYMENT_PROVIDER env var.
+ * Defaults to "mock" when unset or empty.
  */
-export function getPaymentProvider(): PaymentProvider {
+export function getConfiguredPaymentProviderName(): ConfiguredPaymentProvider {
   const raw = process.env.PAYMENT_PROVIDER?.trim();
   const providerName = raw ? raw.toLowerCase() : "mock";
+
+  switch (providerName) {
+    case "mock":
+    case "cashfree":
+      return providerName;
+    default:
+      throw new Error(
+        `Unsupported or unconfigured payment provider: "${providerName}". Supported providers: mock, cashfree.`
+      );
+  }
+}
+
+/**
+ * Resolves the synchronous PaymentProvider implementation when using "mock".
+ */
+export function getPaymentProvider(): PaymentProvider {
+  const providerName = getConfiguredPaymentProviderName();
 
   switch (providerName) {
     case "mock":

@@ -126,6 +126,7 @@ describe("Storefront Phase 3B UI", () => {
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
+    process.env.NEXT_PUBLIC_PAYMENT_PROVIDER = "mock";
     mockPush.mockReset();
   });
 

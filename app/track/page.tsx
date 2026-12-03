@@ -1,5 +1,7 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { ArrowLeftIcon, ChevronDownIcon } from "lucide-react";
+import { PaymentReturnBanner } from "@/components/storefront/payment-return-banner";
 import { StorefrontShell } from "@/components/storefront/storefront-shell";
 import { TrackTokenForm } from "@/components/storefront/track-token-form";
 import { buttonVariants } from "@/components/ui/button";
@@ -44,6 +46,10 @@ export default function TrackLookupPage() {
             All Services
           </Link>
         </div>
+
+        <Suspense fallback={null}>
+          <PaymentReturnBanner />
+        </Suspense>
 
         <Card>
           <CardHeader>
