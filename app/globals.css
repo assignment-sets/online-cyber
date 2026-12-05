@@ -150,3 +150,86 @@
     touch-action: manipulation;
   }
 }
+
+@keyframes shop-beam-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes shop-bar-wave {
+  0%,
+  100% {
+    transform: scaleY(0.38);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes shop-sheen {
+  0%,
+  72% {
+    transform: translateX(-160%) skewX(-20deg);
+    opacity: 0;
+  }
+  82% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateX(260%) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+@keyframes shop-moon-sway {
+  0%,
+  100% {
+    transform: rotate(-8deg);
+  }
+  50% {
+    transform: rotate(8deg);
+  }
+}
+
+.shop-beacon-beam {
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 230deg,
+    var(--success) 310deg,
+    transparent 360deg
+  );
+  animation: shop-beam-spin 3.2s linear infinite;
+}
+
+.shop-beacon-bar {
+  transform-origin: center bottom;
+  animation: shop-bar-wave 1.15s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.shop-beacon-sheen {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklch, var(--success) 18%, transparent) 50%,
+    transparent 100%
+  );
+  animation: shop-sheen 4.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.shop-beacon-moon {
+  transform-origin: center;
+  animation: shop-moon-sway 3.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shop-beacon-beam,
+  .shop-beacon-bar,
+  .shop-beacon-sheen,
+  .shop-beacon-moon {
+    animation: none;
+  }
+}

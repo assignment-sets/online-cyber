@@ -2,18 +2,22 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { AfterHoursAlert } from "@/components/storefront/after-hours-alert";
 import { ServiceCatalog } from "@/components/storefront/service-catalog";
-import { getRequestShopSettings } from "@/components/storefront/shop-data";
+import {
+  getRequestActiveServices,
+  getRequestShopSettings,
+} from "@/components/storefront/shop-data";
 import { StorefrontShell } from "@/components/storefront/storefront-shell";
 import { TrackTokenForm } from "@/components/storefront/track-token-form";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getActiveServices } from "@/lib/data/public";
+import { selectFeaturedServices } from "@/lib/data/public";
 
 async function LandingContent() {
   await connection();
   const [shop, services] = await Promise.all([
     getRequestShopSettings(),
-    getActiveServices(),
+    getRequestActiveServices(),
   ]);
+  const featuredServices = selectFeaturedServices(services);
 
   return (
     <div className="flex flex-col gap-6 md:gap-9">
@@ -62,7 +66,7 @@ async function LandingContent() {
         </div>
       </section>
 
-      <ServiceCatalog services={services} />
+      <ServiceCatalog services={featuredServices} />
     </div>
   );
 }

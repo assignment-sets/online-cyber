@@ -38,7 +38,7 @@ async function ServiceDetailContent({
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 lg:max-w-none lg:gap-6">
       <div>
         <Link
-          href="/"
+          href="/services"
           className={cn(
             buttonVariants({ variant: "ghost", size: "sm" }),
             "-ml-2 h-10"

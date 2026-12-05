@@ -37,7 +37,7 @@ export default function TrackLookupPage() {
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 sm:gap-6">
         <div className="hidden md:block">
           <Link
-            href="/"
+            href="/services"
             className={cn(
               buttonVariants({ variant: "ghost", size: "sm" }),
               "-ml-2 h-10 text-muted-foreground hover:text-foreground"

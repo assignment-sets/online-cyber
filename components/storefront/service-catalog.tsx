@@ -1,8 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { FolderOpenIcon, SearchIcon, XIcon } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import Link from "next/link";
+import { ArrowRightIcon, FolderOpenIcon, SearchIcon, XIcon } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Empty,
   EmptyContent,
@@ -13,6 +14,7 @@ import {
 } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import type { PublicService } from "@/lib/data/public";
+import { MAX_FEATURED_SERVICES } from "@/lib/domain/service-schema";
 import { ServiceCard } from "./service-card";
 
 const MOBILE_INITIAL_LIMIT = 4;
@@ -31,19 +33,24 @@ export function ServiceCatalog({ services }: ServiceCatalogProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [showAllMobile, setShowAllMobile] = useState(false);
 
+  const featuredServices = useMemo(
+    () => services.slice(0, MAX_FEATURED_SERVICES),
+    [services]
+  );
+
   const filteredServices = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     if (!query) {
-      return services;
+      return featuredServices;
     }
-    return services.filter(
+    return featuredServices.filter(
       (service) =>
         service.name.toLowerCase().includes(query) ||
         service.description.toLowerCase().includes(query)
     );
-  }, [services, searchQuery]);
+  }, [featuredServices, searchQuery]);
 
-  if (services.length === 0) {
+  if (featuredServices.length === 0) {
     return (
       <Empty className="border">
         <EmptyHeader>
@@ -76,11 +83,15 @@ export function ServiceCatalog({ services }: ServiceCatalogProps) {
             id="services-heading-mobile"
             className="font-heading text-base font-semibold tracking-tight text-foreground"
           >
-            Services
+            Featured Services
           </h2>
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {filteredServices.length} available
-          </span>
+          <Link
+            href="/services"
+            className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-primary underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+          >
+            View all
+            <ArrowRightIcon className="size-3.5" aria-hidden="true" />
+          </Link>
         </div>
 
         <div className="relative">
@@ -118,7 +129,7 @@ export function ServiceCatalog({ services }: ServiceCatalogProps) {
                 No services match &ldquo;{searchQuery.trim()}&rdquo;.
               </EmptyDescription>
             </EmptyHeader>
-            <EmptyContent>
+            <EmptyContent className="flex-row flex-wrap justify-center gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -127,6 +138,12 @@ export function ServiceCatalog({ services }: ServiceCatalogProps) {
               >
                 Clear Search
               </Button>
+              <Link
+                href="/services"
+                className={buttonVariants({ variant: "ghost", size: "sm" })}
+              >
+                Browse All Services
+              </Link>
             </EmptyContent>
           </Empty>
         ) : (
@@ -152,16 +169,20 @@ export function ServiceCatalog({ services }: ServiceCatalogProps) {
       {/* Tablet & Desktop: Searchable 2-col / 3-col Grid */}
       <div className="hidden md:flex md:flex-col md:gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-baseline gap-2.5">
+          <div className="flex items-baseline gap-3">
             <h2
               id="services-heading"
               className="font-heading text-lg font-semibold tracking-tight text-foreground"
             >
-              Services
+              Featured Services
             </h2>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {filteredServices.length} available
-            </span>
+            <Link
+              href="/services"
+              className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-primary underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+            >
+              View all
+              <ArrowRightIcon className="size-3.5" aria-hidden="true" />
+            </Link>
           </div>
 
           <div className="relative w-64">
@@ -200,7 +221,7 @@ export function ServiceCatalog({ services }: ServiceCatalogProps) {
                 No services match &ldquo;{searchQuery.trim()}&rdquo;.
               </EmptyDescription>
             </EmptyHeader>
-            <EmptyContent>
+            <EmptyContent className="flex-row flex-wrap justify-center gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -209,6 +230,12 @@ export function ServiceCatalog({ services }: ServiceCatalogProps) {
               >
                 Clear Search
               </Button>
+              <Link
+                href="/services"
+                className={buttonVariants({ variant: "ghost", size: "sm" })}
+              >
+                Browse All Services
+              </Link>
             </EmptyContent>
           </Empty>
         ) : (

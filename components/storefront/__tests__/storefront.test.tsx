@@ -1,10 +1,11 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PublicService } from "@/lib/data/public";
+import { PublicService, selectFeaturedServices } from "@/lib/data/public";
 import { DynamicServiceForm } from "../dynamic-service-form";
 import { FileUploadField } from "../file-upload-field";
 import { ServiceCatalog } from "../service-catalog";
+import { ServicesDirectory } from "../services-directory";
 import { TokenTracker, type TokenLookupResponse } from "../token-tracker";
 
 const mockPush = vi.fn<(href: string) => void>();
@@ -21,6 +22,7 @@ const SAMPLE_SERVICE: PublicService = {
   name: "Bulk Color Printing",
   description: "High-speed laser printing for documents and project reports.",
   isCollectibleOnline: false,
+  isFeatured: false,
   basePricePaise: 5000, // ₹50.00
   estimatedTurnaround: "2 hours",
   displayOrder: 1,
@@ -1072,6 +1074,12 @@ describe("Storefront Phase 3B UI", () => {
 
       render(<ServiceCatalog services={extraServices} />);
 
+      // Featured Services heading is shown without the "{n} available" count
+      expect(
+        screen.getAllByRole("heading", { name: "Featured Services" }).length
+      ).toBeGreaterThan(0);
+      expect(screen.queryByText(/available/i)).not.toBeInTheDocument();
+
       // Top services are immediately visible without any picker dialog or pill bubbles
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(
@@ -1116,6 +1124,43 @@ describe("Storefront Phase 3B UI", () => {
       expect(
         screen.getAllByRole("link", { name: /Bulk Color Printing/i }).length
       ).toBeGreaterThan(0);
+    });
+
+    it("caps Featured Services at 6 on the landing page and selectFeaturedServices prioritizes pinned items", () => {
+      const eightServices: PublicService[] = Array.from(
+        { length: 8 },
+        (_, idx) => ({
+          ...SAMPLE_SERVICE,
+          id: `00000000-0000-4000-8000-00000000000${idx + 1}`,
+          slug: `service-${idx + 1}`,
+          name: `Service ${idx + 1}`,
+          isFeatured: idx === 6 || idx === 7,
+          displayOrder: idx + 1,
+        })
+      );
+
+      // Pinned items (Service 7 & 8) come first, topped up to 6 with Services 1..4
+      const selected = selectFeaturedServices(eightServices);
+      expect(selected.map((s) => s.slug)).toEqual([
+        "service-7",
+        "service-8",
+        "service-1",
+        "service-2",
+        "service-3",
+        "service-4",
+      ]);
+
+      // Fewer than 6 active services returns all of them without error
+      expect(selectFeaturedServices(eightServices.slice(0, 3))).toHaveLength(3);
+
+      // Even if more than 6 are passed directly, ServiceCatalog caps at 6
+      render(<ServiceCatalog services={eightServices} />);
+      expect(
+        screen.getAllByRole("link", { name: /Service 1/i }).length
+      ).toBeGreaterThan(0);
+      expect(
+        screen.queryByRole("link", { name: /Service 7/i })
+      ).not.toBeInTheDocument();
     });
 
     it("validates required Step 1 fields before advancing via Continue and jumps back on server fieldErrors", async () => {
@@ -1200,6 +1245,86 @@ describe("Storefront Phase 3B UI", () => {
       const file = new File(["img"], "aadhaar.png", { type: "image/png" });
       await user.upload(screen.getByLabelText(/Aadhaar Card/i), file);
       expect(onFilesChange).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("ServicesDirectory (/services)", () => {
+    const ONLINE_SERVICE: PublicService = {
+      ...SAMPLE_SERVICE,
+      id: "22222222-2222-4222-8222-222222222222",
+      slug: "resume-formatting",
+      name: "Resume & Document Formatting",
+      description: "ATS-ready resume layout delivered digitally.",
+      isCollectibleOnline: true,
+      basePricePaise: 20000,
+      estimatedTurnaround: "Same day",
+      displayOrder: 2,
+    };
+
+    const THIRD_SERVICE: PublicService = {
+      ...SAMPLE_SERVICE,
+      id: "33333333-3333-4333-8333-333333333333",
+      slug: "pan-card-update",
+      name: "PAN Card Correction",
+      description: "Online PAN detail update form submission.",
+      isCollectibleOnline: false,
+      displayOrder: 3,
+    };
+
+    it("lists all services with links, filters via Search button and fulfillment toggle, and resets cleanly", async () => {
+      const user = userEvent.setup();
+      render(
+        <ServicesDirectory
+          services={[SAMPLE_SERVICE, ONLINE_SERVICE, THIRD_SERVICE]}
+        />
+      );
+
+      expect(screen.getByText("3 services available")).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: /Bulk Color Printing/i })
+      ).toHaveAttribute("href", "/services/bulk-color-printing");
+      expect(
+        screen.getByRole("link", { name: /Resume & Document Formatting/i })
+      ).toHaveAttribute("href", "/services/resume-formatting");
+      expect(
+        screen.getByRole("link", { name: /PAN Card Correction/i })
+      ).toHaveAttribute("href", "/services/pan-card-update");
+
+      // Filter by fulfillment type
+      await user.click(
+        screen.getByRole("button", { name: /Digital delivery \(1\)/i })
+      );
+      expect(screen.getByText("Showing 1 of 3 services")).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: /Resume & Document Formatting/i })
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: /Bulk Color Printing/i })
+      ).not.toBeInTheDocument();
+
+      // Switch back to All and search using the Search button
+      await user.click(screen.getByRole("button", { name: /All \(3\)/i }));
+      const searchInput = screen.getByLabelText("Search services");
+      await user.type(searchInput, "PAN");
+      await user.click(screen.getByRole("button", { name: "Search" }));
+
+      expect(screen.getByText("Showing 1 of 3 services")).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: /PAN Card Correction/i })
+      ).toBeInTheDocument();
+
+      // Empty state + Clear Filters
+      await user.type(searchInput, "zzz-no-match");
+      expect(screen.getByText("No Matching Services")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Clear Filters" }));
+      expect(screen.getByText("3 services available")).toBeInTheDocument();
+    });
+
+    it("shows empty catalog message when no services are active", () => {
+      render(<ServicesDirectory services={[]} />);
+      expect(
+        screen.getByText("No Active Services Right Now")
+      ).toBeInTheDocument();
     });
   });
 });

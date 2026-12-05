@@ -13,7 +13,6 @@ import {
   TicketIcon,
 } from "lucide-react";
 import { ShopStatusBadge } from "@/components/shared/status-badges";
-import { Separator } from "@/components/ui/separator";
 import {
   Sheet,
   SheetContent,
@@ -41,7 +40,7 @@ export function MobileBottomNav({ shop }: MobileBottomNavProps) {
     return null;
   }
 
-  const isServicesActive = pathname === "/";
+  const isServicesActive = pathname === "/services";
   const isTrackActive = pathname?.startsWith("/track") ?? false;
 
   return (
@@ -52,7 +51,7 @@ export function MobileBottomNav({ shop }: MobileBottomNavProps) {
       >
         <div className="grid h-16 grid-cols-3">
           <Link
-            href="/"
+            href="/services"
             aria-current={isServicesActive ? "page" : undefined}
             className={cn(
               "flex min-h-12 flex-col items-center justify-center gap-1 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none",
@@ -106,8 +105,7 @@ export function MobileBottomNav({ shop }: MobileBottomNavProps) {
               <ShopStatusBadge isOpen={shop.isOpen} />
             </div>
             <SheetDescription>
-              Lost your Work Token? Reach out with your phone or email and
-              roughly when you submitted.
+              Need help with a job or lost Work Token?
             </SheetDescription>
           </SheetHeader>
 
@@ -180,13 +178,6 @@ export function MobileBottomNav({ shop }: MobileBottomNavProps) {
                 </div>
               </div>
             </div>
-
-            <Separator />
-
-            <p className="text-xs text-muted-foreground">
-              Uploaded files are deleted 14 days after a job is completed or
-              canceled.
-            </p>
           </div>
         </SheetContent>
       </Sheet>
