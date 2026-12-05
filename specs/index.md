@@ -15,3 +15,5 @@ Specification Documents
 [04-upload-lifecycle-and-retention.md](./04-upload-lifecycle-and-retention.md) — 6-state request lifecycle (`INITIATED` -> `PENDING`), upload-on-submit parallel direct-to-R2 architecture, and tiered 24-hour / 14-day single-cron asset retention policy.
 
 [05-service-schema-dsl.md](./05-service-schema-dsl.md) — Strict JSON Service Schema DSL (`version: "1.0"`), closed 13-type field vocabulary, sections, conditional visibility (`visibleWhen`), pricing rules, 3-stage validation pipeline, and lossless Visual ↔ JSON dual-mode editor in `/admin`.
+
+[06-storefront-services-and-featured-pinning.md](./06-storefront-services-and-featured-pinning.md) — Split between the `/` landing page ("Featured Services") and the dedicated `/services` catalog, the 6-slot featured cap with pinned-first auto-fill behavior, and scoped admin pinning controls.
