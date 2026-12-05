@@ -2,6 +2,7 @@ import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/db/supabase-admin";
 import type { Database } from "@/lib/db/database.types";
 import {
+  MAX_FEATURED_SERVICES,
   normalizeStoredFormSchema,
   PricingRuleDefinitionSchema,
   type FormFieldDefinition,
@@ -25,6 +26,7 @@ export interface PublicService {
   name: string;
   description: string;
   isCollectibleOnline: boolean;
+  isFeatured: boolean;
   basePricePaise: number;
   estimatedTurnaround: string;
   displayOrder: number;
@@ -45,6 +47,7 @@ type ServiceRow = Pick<
   | "name"
   | "description"
   | "is_collectible_online"
+  | "is_featured"
   | "base_price_paise"
   | "estimated_turnaround"
   | "display_order"
@@ -76,6 +79,7 @@ function mapServiceRow(row: ServiceRow): PublicService {
     name: row.name,
     description: row.description,
     isCollectibleOnline: row.is_collectible_online,
+    isFeatured: row.is_featured,
     basePricePaise: row.base_price_paise,
     estimatedTurnaround: row.estimated_turnaround,
     displayOrder: row.display_order,
@@ -86,7 +90,7 @@ function mapServiceRow(row: ServiceRow): PublicService {
 }
 
 const SERVICE_SELECT_COLUMNS =
-  "id, slug, name, description, is_collectible_online, base_price_paise, estimated_turnaround, display_order, form_schema, pricing_rules";
+  "id, slug, name, description, is_collectible_online, is_featured, base_price_paise, estimated_turnaround, display_order, form_schema, pricing_rules";
 
 /**
  * Fetches public shop status and contact information from `shop_settings` (`id = 1`).
@@ -125,6 +129,18 @@ export async function getActiveServices(): Promise<PublicService[]> {
   }
 
   return (data ?? []).map(mapServiceRow);
+}
+
+/**
+ * Returns up to `MAX_FEATURED_SERVICES` (6) active services for the landing page:
+ * pinned services first, topped up with remaining active services to reach 6.
+ */
+export function selectFeaturedServices(
+  services: PublicService[]
+): PublicService[] {
+  const pinned = services.filter((service) => service.isFeatured);
+  const unpinned = services.filter((service) => !service.isFeatured);
+  return [...pinned, ...unpinned].slice(0, MAX_FEATURED_SERVICES);
 }
 
 /**

@@ -343,6 +343,7 @@ function seedDefaultDb(): void {
         description: "Online application assistance and confirmation PDF",
         is_active: true,
         is_collectible_online: true,
+        is_featured: false,
         base_price_paise: 15000, // ₹150
         estimated_turnaround: "24 hours",
         display_order: 2,
@@ -389,6 +390,7 @@ function seedDefaultDb(): void {
         description: "Physical pickup printouts and spiral binding",
         is_active: true,
         is_collectible_online: false,
+        is_featured: false,
         base_price_paise: 2000, // ₹20
         estimated_turnaround: "4 hours",
         display_order: 1,
@@ -430,6 +432,7 @@ function seedDefaultDb(): void {
         description: "Disabled service",
         is_active: false,
         is_collectible_online: true,
+        is_featured: false,
         base_price_paise: 10000,
         estimated_turnaround: "N/A",
         display_order: 99,
@@ -631,6 +634,7 @@ describe("POST /api/requests (Upload-on-Submit initiation & no-files fast path)"
       description: "Check PAN status without document upload",
       is_active: true,
       is_collectible_online: true,
+      is_featured: false,
       base_price_paise: 10000, // ₹100
       estimated_turnaround: "2 hours",
       display_order: 3,

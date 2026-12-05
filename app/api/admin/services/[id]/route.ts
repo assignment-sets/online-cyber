@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireStaff } from "@/lib/auth/session";
 import { getSupabaseAdmin } from "@/lib/db/supabase-admin";
 import type { Json, TablesUpdate } from "@/lib/db/database.types";
+import { MAX_FEATURED_SERVICES } from "@/lib/domain/service-schema";
 import {
   BadRequestError,
   handleAdminRouteError,
@@ -30,6 +31,7 @@ const UpdateServiceBodySchema = z
       .optional(),
     isActive: z.boolean().optional(),
     isCollectibleOnline: z.boolean().optional(),
+    isFeatured: z.boolean().optional(),
     basePricePaise: z
       .number()
       .int("basePricePaise must be an integer.")
@@ -76,7 +78,7 @@ export async function PATCH(
     const supabase = getSupabaseAdmin();
     const { data: existing, error: fetchError } = await supabase
       .from("services")
-      .select("id, form_schema, pricing_rules")
+      .select("id, is_featured, form_schema, pricing_rules")
       .eq("id", serviceId)
       .maybeSingle();
 
@@ -91,6 +93,34 @@ export async function PATCH(
       return NextResponse.json({ error: "Service not found." }, { status: 404 });
     }
 
+    if (parsed.isFeatured === true && !existing.is_featured) {
+      const { count: featuredCount, error: countError } = await supabase
+        .from("services")
+        .select("id", { count: "exact", head: true })
+        .eq("is_featured", true)
+        .neq("id", serviceId);
+
+      if (countError) {
+        throw new Error(
+          `Failed to check featured services count: ${countError.message}`
+        );
+      }
+
+      if ((featuredCount ?? 0) >= MAX_FEATURED_SERVICES) {
+        return NextResponse.json(
+          {
+            error: `You can pin at most ${MAX_FEATURED_SERVICES} featured services. Unpin one first.`,
+            fieldErrors: {
+              isFeatured: [
+                `Maximum ${MAX_FEATURED_SERVICES} featured services allowed.`,
+              ],
+            },
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     const updates: TablesUpdate<"services"> = {};
     if (parsed.slug !== undefined) updates.slug = parsed.slug;
     if (parsed.name !== undefined) updates.name = parsed.name;
@@ -100,6 +130,9 @@ export async function PATCH(
     if (parsed.isActive !== undefined) updates.is_active = parsed.isActive;
     if (parsed.isCollectibleOnline !== undefined) {
       updates.is_collectible_online = parsed.isCollectibleOnline;
+    }
+    if (parsed.isFeatured !== undefined) {
+      updates.is_featured = parsed.isFeatured;
     }
     if (parsed.basePricePaise !== undefined) {
       updates.base_price_paise = parsed.basePricePaise;
@@ -158,6 +191,7 @@ export async function PATCH(
     }
 
     revalidatePath("/");
+    revalidatePath("/services");
     revalidateTag("services", "max");
 
     return NextResponse.json({ service }, { status: 200 });
@@ -211,6 +245,7 @@ export async function DELETE(
     }
 
     revalidatePath("/");
+    revalidatePath("/services");
     revalidateTag("services", "max");
 
     return NextResponse.json({ ok: true }, { status: 200 });

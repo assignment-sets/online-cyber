@@ -138,6 +138,7 @@ function createCookieStore(initial: Record<string, string> = {}) {
 interface QueryResponse {
   data: unknown;
   error: { message: string; code?: string } | null;
+  count?: number | null;
 }
 
 interface RecordedOperation {
@@ -830,6 +831,103 @@ describe("Shop settings & Services configurator routes", () => {
     await expect(fkDeleteRes.json()).resolves.toEqual({
       error: "Service has existing work requests. Disable it instead of deleting.",
     });
+  });
+
+  it("supports pinning Featured Services up to 6 and rejects a 7th pin with 409", async () => {
+    setSessionCookie({
+      staffId: "staff-admin-1",
+      username: "desk1",
+      role: "admin",
+    });
+
+    const db = createSupabaseMock([
+      // 1. POST /services with isFeatured: true when 5 are pinned -> allowed
+      staffAuthDbResponse({ id: "staff-admin-1", username: "desk1", role: "admin" }),
+      { data: null, error: null, count: 5 },
+      {
+        data: {
+          id: "svc-6",
+          slug: "svc-6",
+          name: "Service 6",
+          is_featured: true,
+        },
+        error: null,
+      },
+      // 2. POST /services with isFeatured: true when 6 are pinned -> 409
+      staffAuthDbResponse({ id: "staff-admin-1", username: "desk1", role: "admin" }),
+      { data: null, error: null, count: 6 },
+      // 3. PATCH /services/svc-7 with isFeatured: true when 6 others are pinned -> 409
+      staffAuthDbResponse({ id: "staff-admin-1", username: "desk1", role: "admin" }),
+      {
+        data: {
+          id: "svc-7",
+          is_featured: false,
+          form_schema: [],
+          pricing_rules: [],
+        },
+        error: null,
+      },
+      { data: null, error: null, count: 6 },
+      // 4. PATCH /services/svc-7 unpinning/pinning when count < 6 -> 200 & revalidates /services
+      staffAuthDbResponse({ id: "staff-admin-1", username: "desk1", role: "admin" }),
+      {
+        data: {
+          id: "svc-7",
+          is_featured: false,
+          form_schema: [],
+          pricing_rules: [],
+        },
+        error: null,
+      },
+      { data: null, error: null, count: 5 },
+      {
+        data: {
+          id: "svc-7",
+          is_featured: true,
+        },
+        error: null,
+      },
+    ]);
+    mockGetSupabaseAdmin.mockReturnValue(db.client);
+
+    const okCreateRes = await servicesPost(
+      makeJsonRequest("http://localhost/api/admin/services", "POST", {
+        slug: "svc-6",
+        name: "Service 6",
+        basePricePaise: 1000,
+        isFeatured: true,
+      })
+    );
+    expect(okCreateRes.status).toBe(201);
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/");
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/services");
+
+    const limitCreateRes = await servicesPost(
+      makeJsonRequest("http://localhost/api/admin/services", "POST", {
+        slug: "svc-7",
+        name: "Service 7",
+        basePricePaise: 1000,
+        isFeatured: true,
+      })
+    );
+    expect(limitCreateRes.status).toBe(409);
+
+    const limitPatchRes = await servicePatch(
+      makeJsonRequest("http://localhost/api/admin/services/svc-7", "PATCH", {
+        isFeatured: true,
+      }),
+      { params: Promise.resolve({ id: "svc-7" }) }
+    );
+    expect(limitPatchRes.status).toBe(409);
+
+    const okPatchRes = await servicePatch(
+      makeJsonRequest("http://localhost/api/admin/services/svc-7", "PATCH", {
+        isFeatured: true,
+      }),
+      { params: Promise.resolve({ id: "svc-7" }) }
+    );
+    expect(okPatchRes.status).toBe(200);
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/services");
   });
 });
 

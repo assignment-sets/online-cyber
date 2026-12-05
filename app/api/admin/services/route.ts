@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireStaff } from "@/lib/auth/session";
 import { getSupabaseAdmin } from "@/lib/db/supabase-admin";
 import type { Json } from "@/lib/db/database.types";
+import { MAX_FEATURED_SERVICES } from "@/lib/domain/service-schema";
 import {
   handleAdminRouteError,
   isPostgresErrorCode,
@@ -26,6 +27,7 @@ const CreateServiceBodySchema = z.object({
     .default(""),
   isActive: z.boolean().default(true),
   isCollectibleOnline: z.boolean().default(true),
+  isFeatured: z.boolean().default(false),
   basePricePaise: z
     .number()
     .int("basePricePaise must be an integer.")
@@ -87,6 +89,34 @@ export async function POST(request: Request): Promise<NextResponse> {
     );
 
     const supabase = getSupabaseAdmin();
+
+    if (parsed.isFeatured) {
+      const { count: featuredCount, error: countError } = await supabase
+        .from("services")
+        .select("id", { count: "exact", head: true })
+        .eq("is_featured", true);
+
+      if (countError) {
+        throw new Error(
+          `Failed to check featured services count: ${countError.message}`
+        );
+      }
+
+      if ((featuredCount ?? 0) >= MAX_FEATURED_SERVICES) {
+        return NextResponse.json(
+          {
+            error: `You can pin at most ${MAX_FEATURED_SERVICES} featured services. Unpin one first.`,
+            fieldErrors: {
+              isFeatured: [
+                `Maximum ${MAX_FEATURED_SERVICES} featured services allowed.`,
+              ],
+            },
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     const { data: service, error } = await supabase
       .from("services")
       .insert({
@@ -95,6 +125,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         description: parsed.description,
         is_active: parsed.isActive,
         is_collectible_online: parsed.isCollectibleOnline,
+        is_featured: parsed.isFeatured,
         base_price_paise: parsed.basePricePaise,
         estimated_turnaround: parsed.estimatedTurnaround,
         display_order: parsed.displayOrder,
@@ -118,6 +149,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
 
     revalidatePath("/");
+    revalidatePath("/services");
     revalidateTag("services", "max");
 
     return NextResponse.json({ service }, { status: 201 });

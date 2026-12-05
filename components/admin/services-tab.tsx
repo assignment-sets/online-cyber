@@ -5,11 +5,13 @@ import {
   AlertCircleIcon,
   LayersIcon,
   PencilIcon,
+  PinIcon,
   PlusIcon,
   RefreshCwIcon,
   Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { MAX_FEATURED_SERVICES } from "@/lib/domain/service-schema";
 import { FulfillmentBadge } from "@/components/shared/status-badges";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -92,6 +94,7 @@ export function ServicesTab() {
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [pinningId, setPinningId] = useState<string | null>(null);
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorSession, setEditorSession] = useState(0);
@@ -180,6 +183,42 @@ export function ServicesTab() {
     }
   }
 
+  async function handleToggleFeatured(service: ServiceRecord) {
+    const nextFeatured = !service.is_featured;
+    setPinningId(service.id);
+    try {
+      const response = await fetch(`/api/admin/services/${service.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isFeatured: nextFeatured }),
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        service?: ServiceRecord;
+        error?: string;
+      } | null;
+
+      if (!response.ok || !payload?.service) {
+        toast.error(
+          extractApiError(payload, "Failed to update featured pin status.")
+        );
+        return;
+      }
+
+      setServices((prev) =>
+        prev.map((item) => (item.id === service.id ? payload.service! : item))
+      );
+      toast.success(
+        nextFeatured
+          ? `${service.name} pinned to Featured Services.`
+          : `${service.name} unpinned from Featured Services.`
+      );
+    } catch {
+      toast.error("Network error while updating featured pin status.");
+    } finally {
+      setPinningId(null);
+    }
+  }
+
   async function handleConfirmDelete() {
     if (!deleteTarget) return;
     setIsDeleting(true);
@@ -203,6 +242,8 @@ export function ServicesTab() {
       setIsDeleting(false);
     }
   }
+
+  const featuredCount = services.filter((item) => item.is_featured).length;
 
   return (
     <div className="flex flex-col gap-4">
@@ -340,6 +381,42 @@ export function ServicesTab() {
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <Button
+                            type="button"
+                            variant={service.is_featured ? "secondary" : "ghost"}
+                            size="icon-sm"
+                            aria-label={
+                              service.is_featured
+                                ? `Unpin ${service.name} from Featured Services`
+                                : `Pin ${service.name} to Featured Services`
+                            }
+                            aria-pressed={service.is_featured}
+                            title={
+                              service.is_featured
+                                ? "Unpin from Featured Services"
+                                : featuredCount >= MAX_FEATURED_SERVICES
+                                  ? `Maximum ${MAX_FEATURED_SERVICES} featured services pinned`
+                                  : "Pin to Featured Services"
+                            }
+                            disabled={
+                              pinningId === service.id ||
+                              (!service.is_featured &&
+                                featuredCount >= MAX_FEATURED_SERVICES)
+                            }
+                            onClick={() => void handleToggleFeatured(service)}
+                            className={
+                              service.is_featured
+                                ? "text-primary"
+                                : "text-muted-foreground hover:text-foreground"
+                            }
+                          >
+                            <PinIcon
+                              className={
+                                service.is_featured ? "fill-current" : undefined
+                              }
+                              aria-hidden="true"
+                            />
+                          </Button>
+                          <Button
                             variant="outline"
                             size="sm"
                             onClick={() => openEditDialog(service)}
@@ -370,6 +447,7 @@ export function ServicesTab() {
         key={`${editingService?.id ?? "new"}-${editorSession}`}
         open={editorOpen}
         service={editingService}
+        featuredCount={featuredCount}
         onOpenChange={setEditorOpen}
         onSaved={() => void loadServices()}
       />

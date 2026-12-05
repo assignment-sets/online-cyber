@@ -27,6 +27,7 @@ export type Database = {
           request_id: string
           status: string
         }
+        ComputedFields: never
         Insert: {
           amount_paise: number
           completed_at?: string | null
@@ -74,6 +75,7 @@ export type Database = {
           storage_key: string
           uploaded_by_staff_id: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           direction: string
@@ -126,11 +128,13 @@ export type Database = {
           id: string
           is_active: boolean
           is_collectible_online: boolean
+          is_featured: boolean
           name: string
           pricing_rules: Json
           slug: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           base_price_paise: number
           created_at?: string
@@ -141,6 +145,7 @@ export type Database = {
           id?: string
           is_active?: boolean
           is_collectible_online?: boolean
+          is_featured?: boolean
           name: string
           pricing_rules?: Json
           slug: string
@@ -156,6 +161,7 @@ export type Database = {
           id?: string
           is_active?: boolean
           is_collectible_online?: boolean
+          is_featured?: boolean
           name?: string
           pricing_rules?: Json
           slug?: string
@@ -174,6 +180,7 @@ export type Database = {
           updated_at: string
           whatsapp: string
         }
+        ComputedFields: never
         Insert: {
           address: string
           closed_notice: string
@@ -203,6 +210,7 @@ export type Database = {
           pending_count: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           event_type: string
           last_dispatched_at?: string | null
@@ -224,6 +232,7 @@ export type Database = {
           last_seen_at: string
           staff_id: string
         }
+        ComputedFields: never
         Insert: {
           client_id: string
           created_at?: string
@@ -257,6 +266,7 @@ export type Database = {
           updated_at: string
           user_agent: string | null
         }
+        ComputedFields: never
         Insert: {
           auth: string
           created_at?: string
@@ -297,6 +307,7 @@ export type Database = {
           role: string
           username: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by?: string | null
@@ -351,6 +362,7 @@ export type Database = {
           total_amount_paise: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           advance_required_paise: number
           amount_paid_paise?: number

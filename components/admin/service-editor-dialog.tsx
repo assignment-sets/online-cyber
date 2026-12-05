@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import {
   EXPECTED_FIELD_TYPES_BY_RULE,
   FORM_FIELD_TYPES,
+  MAX_FEATURED_SERVICES,
   SERVICE_DSL_VERSION,
   type FieldWidth,
   type FormFieldDefinition,
@@ -212,6 +213,7 @@ interface DraftPricingRule {
 interface ServiceEditorDialogProps {
   open: boolean;
   service: ServiceRecord | null;
+  featuredCount?: number;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
 }
@@ -834,6 +836,7 @@ function buildDslFromDrafts(
 export function ServiceEditorDialog({
   open,
   service,
+  featuredCount = 0,
   onOpenChange,
   onSaved,
 }: ServiceEditorDialogProps) {
@@ -866,6 +869,8 @@ export function ServiceEditorDialog({
   const [isCollectibleOnline, setIsCollectibleOnline] = useState(
     service?.is_collectible_online ?? true
   );
+  const [isFeatured, setIsFeatured] = useState(service?.is_featured ?? false);
+  const pinLimitReached = !isFeatured && featuredCount >= MAX_FEATURED_SERVICES;
 
   // Dual-mode state
   const [editorMode, setEditorMode] = useState<EditorMode>("visual");
@@ -1155,6 +1160,7 @@ export function ServiceEditorDialog({
           displayOrder: parsedOrder,
           isActive,
           isCollectibleOnline,
+          isFeatured,
           dsl: validatedDoc,
           formSchema: stored.formSchema,
           pricingRules: stored.pricingRules,
@@ -1328,7 +1334,7 @@ export function ServiceEditorDialog({
               </Field>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <Field orientation="horizontal" className="rounded-lg border p-3">
                 <Switch
                   id="svc-active"
@@ -1356,6 +1362,24 @@ export function ServiceEditorDialog({
                   </FieldLabel>
                   <FieldDescription>
                     When enabled, staff upload deliverables before completion.
+                  </FieldDescription>
+                </div>
+              </Field>
+              <Field orientation="horizontal" className="rounded-lg border p-3">
+                <Switch
+                  id="svc-featured"
+                  checked={isFeatured}
+                  disabled={pinLimitReached}
+                  onCheckedChange={setIsFeatured}
+                />
+                <div className="flex flex-col gap-0.5">
+                  <FieldLabel htmlFor="svc-featured">
+                    Pin as Featured
+                  </FieldLabel>
+                  <FieldDescription>
+                    {pinLimitReached
+                      ? `Maximum ${MAX_FEATURED_SERVICES} services pinned. Unpin one first.`
+                      : "Show in Featured Services on the landing page."}
                   </FieldDescription>
                 </div>
               </Field>

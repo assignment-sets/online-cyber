@@ -16,6 +16,11 @@ import {
  */
 export const ADVANCE_THRESHOLD_PAISE = 50000;
 
+/**
+ * Maximum number of services shown under Featured Services on the landing page.
+ */
+export const MAX_FEATURED_SERVICES = 6;
+
 export const SERVICE_DSL_VERSION = "1.0" as const;
 
 export const DSL_QUOTAS = {

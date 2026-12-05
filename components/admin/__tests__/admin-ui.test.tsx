@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminLoginForm } from "../admin-login-form";
 import { AdminTerminal } from "../admin-terminal";
+import { PaymentsTab } from "../payments-tab";
 import { QUEUE_POLL_INTERVAL_MS, QueueTab } from "../queue-tab";
+import { ServicesTab } from "../services-tab";
 import { StaffTab } from "../staff-tab";
 
 const pushMock = vi.fn<(href: string) => void>();
@@ -1226,5 +1228,180 @@ describe("Admin & Owner Terminal UI", () => {
       "alice · Online · 2 active",
       "bob · Offline · 0 active",
     ]);
+  });
+
+  it("PaymentsTab filters Failed and User Dropped independently", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      if (String(input) === "/api/admin/payments") {
+        return jsonResponse({
+          payments: [
+            {
+              id: "pay-failed-1",
+              request_id: "req-1",
+              payment_type: "balance",
+              provider: "cashfree",
+              provider_ref: "oc_failed_ref_1",
+              amount_paise: 2300,
+              status: "FAILED",
+              metadata: { payment_status: "FAILED" },
+              created_at: "2026-12-05T10:00:00.000Z",
+              completed_at: null,
+              work_requests: {
+                token: "OC-FAIL01",
+                customer_phone: "9999999991",
+                customer_email: "fail@example.com",
+                status: "COMPLETED",
+                total_amount_paise: 2300,
+                advance_required_paise: 0,
+                amount_paid_paise: 0,
+                service_snapshot: { name: "Printout" },
+              },
+            },
+            {
+              id: "pay-expired-1",
+              request_id: "req-3",
+              payment_type: "balance",
+              provider: "cashfree",
+              provider_ref: "oc_expired_ref_1",
+              amount_paise: 1500,
+              status: "EXPIRED",
+              metadata: { order_status: "EXPIRED", payment_status: "EXPIRED" },
+              created_at: "2026-12-05T10:02:00.000Z",
+              completed_at: null,
+              work_requests: {
+                token: "OC-EXP01",
+                customer_phone: "9999999993",
+                customer_email: "exp@example.com",
+                status: "COMPLETED",
+                total_amount_paise: 1500,
+                advance_required_paise: 0,
+                amount_paid_paise: 0,
+                service_snapshot: { name: "Printout" },
+              },
+            },
+            {
+              id: "pay-dropped-1",
+              request_id: "req-2",
+              payment_type: "balance",
+              provider: "cashfree",
+              provider_ref: "oc_dropped_ref_1",
+              amount_paise: 2600,
+              status: "USER_DROPPED",
+              metadata: { payment_status: "USER_DROPPED" },
+              created_at: "2026-12-05T10:05:00.000Z",
+              completed_at: null,
+              work_requests: {
+                token: "OC-DROP01",
+                customer_phone: "9999999992",
+                customer_email: "drop@example.com",
+                status: "COMPLETED",
+                total_amount_paise: 2600,
+                advance_required_paise: 0,
+                amount_paid_paise: 0,
+                service_snapshot: { name: "Printout" },
+              },
+            },
+          ],
+        });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<PaymentsTab />);
+
+    await waitFor(() => {
+      expect(screen.getByText("OC-FAIL01")).toBeInTheDocument();
+      expect(screen.getByText("OC-EXP01")).toBeInTheDocument();
+      expect(screen.getByText("OC-DROP01")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByLabelText("Payment Status"));
+    const statusOptions = await screen.findAllByRole("option");
+    expect(statusOptions.map((opt) => opt.textContent?.trim())).toEqual([
+      "All Statuses",
+      "Success",
+      "Pending",
+      "Failed",
+      "User Dropped",
+    ]);
+    await user.click(await screen.findByRole("option", { name: "Failed" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("OC-FAIL01")).toBeInTheDocument();
+    expect(screen.getByText("OC-EXP01")).toBeInTheDocument();
+    expect(screen.queryByText("OC-DROP01")).not.toBeInTheDocument();
+
+    await user.click(screen.getByLabelText("Payment Status"));
+    await user.click(
+      await screen.findByRole("option", { name: "User Dropped" })
+    );
+
+    expect(screen.getByText("OC-DROP01")).toBeInTheDocument();
+    expect(screen.queryByText("OC-FAIL01")).not.toBeInTheDocument();
+    expect(screen.queryByText("OC-EXP01")).not.toBeInTheDocument();
+  });
+
+  it("ServicesTab renders icon-only pin button and ServiceEditorDialog includes Pin as Featured switch", async () => {
+    const user = userEvent.setup();
+    const initialService = {
+      id: "svc-1",
+      slug: "bulk-print",
+      name: "Bulk Print",
+      description: "Fast printouts",
+      is_active: true,
+      is_collectible_online: false,
+      is_featured: false,
+      base_price_paise: 5000,
+      estimated_turnaround: "2 hours",
+      display_order: 1,
+      form_schema: [],
+      pricing_rules: [],
+      created_at: "2026-12-01T10:00:00.000Z",
+      updated_at: "2026-12-01T10:00:00.000Z",
+    };
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/admin/services" && (!init || !init.method)) {
+        return jsonResponse({ services: [initialService] });
+      }
+      if (url === "/api/admin/services/svc-1" && init?.method === "PATCH") {
+        return jsonResponse({
+          service: { ...initialService, is_featured: true },
+        });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<ServicesTab />);
+
+    const pinButton = await screen.findByRole("button", {
+      name: "Pin Bulk Print to Featured Services",
+    });
+    expect(pinButton).toHaveAttribute("aria-pressed", "false");
+    // Icon-only button has no visible text label
+    expect(pinButton.textContent).toBe("");
+
+    await user.click(pinButton);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", {
+          name: "Unpin Bulk Print from Featured Services",
+        })
+      ).toHaveAttribute("aria-pressed", "true");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+
+    const pinSwitch = await screen.findByRole("switch", {
+      name: "Pin as Featured",
+    });
+    expect(pinSwitch).toBeChecked();
   });
 });
