@@ -4,9 +4,11 @@ import { logger } from "@/lib/logger";
 import {
   type CashfreeAttemptRecord,
   type CashfreePaymentAttempt,
+  type NonSuccessPaymentStatus,
   fetchCashfreeOrder,
   fetchCashfreeOrderPayments,
   finalizeCashfreePayment,
+  normalizeCashfreePaymentStatus,
   syncCashfreeAttempts,
   toCashfreeAttemptRecord,
 } from "@/lib/payments";
@@ -156,10 +158,13 @@ export async function POST(request: NextRequest) {
       const failResult = await finalizeCashfreePayment({
         orderId,
         outcome: "FAILED",
+        failureStatus: "FAILED",
         attempts: attemptRecords,
         providerMetadata: {
           cf_order_id: order.cfOrderId,
           order_status: order.orderStatus,
+          payment_status: "FAILED",
+          raw_payment_status: order.orderStatus,
           verified_via: "pg_fetch_order",
         },
       });
@@ -184,7 +189,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Order is still ACTIVE — inspect actual attempt payment_status to distinguish
-    // bank-pending vs failed vs user-dropped while keeping the order row PENDING for retry.
+    // bank-pending vs failed vs user-dropped while keeping the order row synced for retry.
     const attempts = await fetchCashfreeOrderPayments(orderId);
     const attemptRecords = mapAttemptRecords(attempts);
     const successAttempt = attempts.find((a) => a.paymentStatus === "SUCCESS");
@@ -205,9 +210,17 @@ export async function POST(request: NextRequest) {
     }
 
     const latestAttempt = pickLatestAttempt(attempts);
-    const latestStatus = latestAttempt?.paymentStatus ?? "USER_DROPPED";
-    const nextRowStatus: "PENDING" | "FAILED" =
-      latestStatus === "PENDING" ? "PENDING" : "FAILED";
+    const rawLatestStatus = latestAttempt?.paymentStatus;
+    let nextRowStatus: NonSuccessPaymentStatus;
+    if (attempts.length === 0) {
+      nextRowStatus = "USER_DROPPED";
+    } else {
+      const normalized = normalizeCashfreePaymentStatus(
+        rawLatestStatus,
+        "FAILED"
+      );
+      nextRowStatus = normalized === "SUCCESS" ? "PENDING" : normalized;
+    }
 
     const syncResult = await syncCashfreeAttempts({
       orderId,
@@ -219,7 +232,10 @@ export async function POST(request: NextRequest) {
         ...(latestAttempt?.cfPaymentId
           ? { cf_payment_id: latestAttempt.cfPaymentId }
           : {}),
-        payment_status: latestStatus,
+        payment_status: nextRowStatus,
+        ...(rawLatestStatus && rawLatestStatus !== nextRowStatus
+          ? { raw_payment_status: rawLatestStatus }
+          : {}),
         ...(latestAttempt?.paymentGroup
           ? { payment_group: latestAttempt.paymentGroup }
           : {}),
@@ -234,7 +250,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (latestStatus === "PENDING") {
+    if (nextRowStatus === "PENDING") {
       return NextResponse.json(
         {
           status: "PENDING",
@@ -248,30 +264,29 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (latestStatus === "FAILED") {
+    if (nextRowStatus === "USER_DROPPED") {
       return NextResponse.json(
         {
-          status: "FAILED",
-          paymentStatus: "FAILED",
+          status: "USER_DROPPED",
+          paymentStatus: "USER_DROPPED",
           paymentRef: orderId,
           orderStatus: order.orderStatus,
-          error: "Your UPI payment failed. No money was charged — please try again.",
+          message:
+            "Payment was cancelled or not completed. No money was charged — you can try again.",
         },
-        { status: 402 }
+        { status: 409 }
       );
     }
 
-    // USER_DROPPED, CANCELLED, VOID, NOT_ATTEMPTED, or empty attempts
     return NextResponse.json(
       {
-        status: "USER_DROPPED",
-        paymentStatus: latestStatus,
+        status: "FAILED",
+        paymentStatus: "FAILED",
         paymentRef: orderId,
         orderStatus: order.orderStatus,
-        message:
-          "Payment was cancelled or not completed. No money was charged — you can try again.",
+        error: "Your UPI payment failed. No money was charged — please try again.",
       },
-      { status: 409 }
+      { status: 402 }
     );
   } catch (error) {
     logger.error("Cashfree payment verify failed", {

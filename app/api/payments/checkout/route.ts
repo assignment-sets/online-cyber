@@ -6,6 +6,7 @@ import type { FieldErrors } from "@/lib/domain/validation";
 import { logger } from "@/lib/logger";
 import { getServiceNameFromSnapshot } from "@/lib/notifications/staff-events";
 import {
+  type PaymentType,
   applySuccessfulWorkRequestPayment,
   createCashfreeUpiOrder,
   fetchCashfreeOrder,
@@ -16,7 +17,6 @@ import {
   isCashfreeOrderAlreadyExistsError,
   resolveAppBaseUrl,
   syncCashfreeAttempts,
-  type PaymentType,
 } from "@/lib/payments";
 
 const CheckoutBodySchema = z.object({
@@ -265,9 +265,12 @@ export async function POST(request: NextRequest) {
           await finalizeCashfreePayment({
             orderId: latestExisting.provider_ref,
             outcome: "FAILED",
+            failureStatus: "FAILED",
             providerMetadata: {
               cf_order_id: existingOrder.cfOrderId,
               order_status: existingOrder.orderStatus,
+              payment_status: "FAILED",
+              raw_payment_status: existingOrder.orderStatus,
               verified_via: "checkout_reconcile",
             },
           });

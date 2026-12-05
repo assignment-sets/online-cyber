@@ -10,7 +10,13 @@ import {
   fetchCashfreeOrder,
   fetchCashfreeOrderPayments,
 } from "./cashfree-client";
-import type { CheckoutSuccessPayload, PaymentType } from "./types";
+import {
+  type CheckoutSuccessPayload,
+  type FailurePaymentStatus,
+  type NonSuccessPaymentStatus,
+  type PaymentType,
+  normalizeCashfreePaymentStatus,
+} from "./types";
 
 const TERMINAL_FAILED_ORDER_STATUSES = new Set([
   "EXPIRED",
@@ -333,14 +339,14 @@ export type SyncCashfreeAttemptsResult =
 
 /**
  * Syncs per-attempt Cashfree history into `payments.metadata.attempts[]` and
- * updates `payments.status` ("PENDING" or "FAILED") while preserving "SUCCESS"
+ * updates `payments.status` to any non-SUCCESS PaymentStatus while preserving "SUCCESS"
  * and protecting against stale out-of-order attempt webhooks.
  */
 export async function syncCashfreeAttempts(params: {
   orderId: string;
   attempts?: CashfreeAttemptRecord[];
   latestStatusMetadata?: Record<string, unknown>;
-  nextStatus?: "PENDING" | "FAILED";
+  nextStatus?: NonSuccessPaymentStatus;
 }): Promise<SyncCashfreeAttemptsResult> {
   const { orderId, attempts, latestStatusMetadata, nextStatus } = params;
   const supabase = getSupabaseAdmin();
@@ -441,23 +447,30 @@ export type FinalizeCashfreeResult =
   | {
       found: true;
       alreadyFinalized: boolean;
-      status: "FAILED";
+      status: FailurePaymentStatus;
       paymentRef: string;
     };
 
 /**
- * Idempotently transitions a Cashfree PENDING payment row to SUCCESS or FAILED
+ * Idempotently transitions a Cashfree payment row to SUCCESS or a terminal FailurePaymentStatus
  * and updates the linked work_request exactly once, even under concurrent webhook/verify calls.
  */
 export async function finalizeCashfreePayment(params: {
   orderId: string;
   outcome: "SUCCESS" | "FAILED";
+  failureStatus?: FailurePaymentStatus;
   expectedAmountPaise?: number;
   providerMetadata?: Record<string, unknown>;
   attempts?: CashfreeAttemptRecord[];
 }): Promise<FinalizeCashfreeResult> {
-  const { orderId, outcome, expectedAmountPaise, providerMetadata, attempts } =
-    params;
+  const {
+    orderId,
+    outcome,
+    failureStatus,
+    expectedAmountPaise,
+    providerMetadata,
+    attempts,
+  } = params;
   const supabase = getSupabaseAdmin();
 
   const { data: payment, error: paymentFetchError } = await supabase
@@ -540,41 +553,42 @@ export async function finalizeCashfreePayment(params: {
   );
 
   if (outcome === "FAILED") {
-    if (payment.status === "PENDING") {
+    const targetStatus: FailurePaymentStatus = failureStatus ?? "FAILED";
+    if (payment.status !== targetStatus) {
       const { error: failUpdateError } = await supabase
         .from("payments")
         .update({
-          status: "FAILED",
+          status: targetStatus,
           metadata: mergedMetadata,
         })
         .eq("id", payment.id)
-        .eq("status", "PENDING");
+        .neq("status", "SUCCESS");
 
       if (failUpdateError) {
         throw new Error(
-          `Failed to mark Cashfree payment FAILED: ${failUpdateError.message}`
+          `Failed to mark Cashfree payment ${targetStatus}: ${failUpdateError.message}`
         );
       }
-    } else if (payment.status === "FAILED" && (attempts?.length || providerMetadata)) {
+    } else if (attempts?.length || providerMetadata) {
       await supabase
         .from("payments")
         .update({
           metadata: mergedMetadata,
         })
         .eq("id", payment.id)
-        .eq("status", "FAILED");
+        .eq("status", targetStatus);
     }
 
     return {
       found: true,
-      alreadyFinalized: payment.status === "FAILED",
-      status: "FAILED",
+      alreadyFinalized: payment.status === targetStatus,
+      status: targetStatus,
       paymentRef: orderId,
     };
   }
 
-  // Atomically claim PENDING -> SUCCESS so concurrent webhook & verify never double-credit.
-  // Also allow recovering a previously FAILED payment if Cashfree confirms PAID.
+  // Atomically claim any non-SUCCESS status -> SUCCESS so concurrent webhook & verify never double-credit.
+  // Also allows recovering a previously FAILED / USER_DROPPED / EXPIRED payment if Cashfree confirms PAID.
   const nowIso = new Date().toISOString();
   const { data: claimedPayment, error: claimError } = await supabase
     .from("payments")
@@ -584,7 +598,7 @@ export async function finalizeCashfreePayment(params: {
       metadata: mergedMetadata,
     })
     .eq("id", payment.id)
-    .in("status", ["PENDING", "FAILED"])
+    .neq("status", "SUCCESS")
     .select("id")
     .maybeSingle();
 
@@ -731,11 +745,13 @@ export async function reconcilePendingCashfreePayments(
         await finalizeCashfreePayment({
           orderId: payment.provider_ref,
           outcome: "FAILED",
+          failureStatus: "FAILED",
           attempts: attemptRecords,
           providerMetadata: {
             cf_order_id: order.cfOrderId,
             order_status: order.orderStatus,
-            payment_status: order.orderStatus,
+            payment_status: "FAILED",
+            raw_payment_status: order.orderStatus,
             verified_via: "admin_reconcile",
           },
         });
@@ -754,8 +770,9 @@ export async function reconcilePendingCashfreePayments(
       });
       const latestAttempt = sortedAttempts[0];
       const latestStatus = latestAttempt?.paymentStatus ?? "PENDING";
-      const nextStatus: "PENDING" | "FAILED" =
-        latestStatus === "PENDING" ? "PENDING" : "FAILED";
+      const normalized = normalizeCashfreePaymentStatus(latestStatus, "FAILED");
+      const nextStatus: NonSuccessPaymentStatus =
+        normalized === "SUCCESS" ? "PENDING" : normalized;
 
       const existingMeta = asPlainObject(payment.metadata);
       const existingAttemptsCount = Array.isArray(existingMeta.attempts)
@@ -763,7 +780,7 @@ export async function reconcilePendingCashfreePayments(
         : 0;
       const statusChanged =
         nextStatus !== payment.status ||
-        existingMeta.payment_status !== latestStatus ||
+        existingMeta.payment_status !== nextStatus ||
         attemptRecords.length > existingAttemptsCount;
 
       if (statusChanged) {
@@ -777,7 +794,10 @@ export async function reconcilePendingCashfreePayments(
             ...(latestAttempt?.cfPaymentId
               ? { cf_payment_id: latestAttempt.cfPaymentId }
               : {}),
-            payment_status: latestStatus,
+            payment_status: nextStatus,
+            ...(latestStatus && latestStatus !== nextStatus
+              ? { raw_payment_status: latestStatus }
+              : {}),
             ...(latestAttempt?.paymentGroup
               ? { payment_group: latestAttempt.paymentGroup }
               : {}),

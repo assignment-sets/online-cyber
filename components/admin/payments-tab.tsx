@@ -60,6 +60,7 @@ const PAYMENT_STATUS_ITEMS = [
   { value: "SUCCESS", label: "Success" },
   { value: "PENDING", label: "Pending" },
   { value: "FAILED", label: "Failed" },
+  { value: "USER_DROPPED", label: "User Dropped" },
 ];
 
 const PAYMENT_TYPE_ITEMS = [
@@ -140,7 +141,10 @@ export function PaymentsTab() {
   const filteredPayments = useMemo(() => {
     const q = query.trim().toLowerCase();
     return payments.filter((payment) => {
-      if (statusFilter !== "ALL" && payment.status !== statusFilter) {
+      if (
+        statusFilter !== "ALL" &&
+        getEffectivePaymentStatus(payment) !== statusFilter
+      ) {
         return false;
       }
       if (typeFilter !== "ALL" && payment.payment_type !== typeFilter) {

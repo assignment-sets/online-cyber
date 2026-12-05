@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
 import {
   type CashfreeAttemptRecord,
+  type NonSuccessPaymentStatus,
   finalizeCashfreePayment,
+  normalizeCashfreePaymentStatus,
   syncCashfreeAttempts,
   verifyCashfreeWebhookSignature,
 } from "@/lib/payments";
@@ -45,6 +47,7 @@ const FAILED_PAYMENT_STATUSES = new Set([
   "VOID",
   "NOT_ATTEMPTED",
   "FLAGGED",
+  "INCOMPLETE",
 ]);
 
 /**
@@ -193,13 +196,17 @@ export async function POST(request: NextRequest) {
       eventType === "ORDER_EXPIRED_WEBHOOK" ||
       TERMINAL_FAILED_ORDER_STATUSES.has(orderStatus)
     ) {
+      const rawStatus = payment?.payment_status ?? (orderStatus || "EXPIRED");
+
       await finalizeCashfreePayment({
         orderId,
         outcome: "FAILED",
+        failureStatus: "FAILED",
         attempts,
         providerMetadata: {
           order_status: orderStatus || "EXPIRED",
-          payment_status: payment?.payment_status ?? (orderStatus || "EXPIRED"),
+          payment_status: "FAILED",
+          raw_payment_status: rawStatus,
           webhook_event_type: eventType,
           webhook_idempotency_key: idempotencyKey ?? undefined,
           verified_via: "webhook",
@@ -223,18 +230,27 @@ export async function POST(request: NextRequest) {
       (resolvedPaymentStatus &&
         FAILED_PAYMENT_STATUSES.has(resolvedPaymentStatus))
     ) {
-      // Update attempt history AND set row status to FAILED (with exact Cashfree payment_status)
-      // so the admin dashboard reflects the transition immediately; same-order retry and late
-      // PAYMENT_SUCCESS_WEBHOOK recovery both remain supported.
+      const normalizedStatus = normalizeCashfreePaymentStatus(
+        resolvedPaymentStatus,
+        "FAILED"
+      );
+      const nextStatus: NonSuccessPaymentStatus =
+        normalizedStatus === "SUCCESS" ? "FAILED" : normalizedStatus;
+
+      // Update attempt history AND set row status to one of the core non-SUCCESS states
+      // (FAILED / USER_DROPPED / PENDING) while preserving raw_payment_status when collapsed.
       await syncCashfreeAttempts({
         orderId,
         attempts,
-        nextStatus: "FAILED",
+        nextStatus,
         latestStatusMetadata: {
           cf_payment_id: payment?.cf_payment_id
             ? String(payment.cf_payment_id)
             : undefined,
-          payment_status: resolvedPaymentStatus ?? "FAILED",
+          payment_status: nextStatus,
+          ...(resolvedPaymentStatus && resolvedPaymentStatus !== nextStatus
+            ? { raw_payment_status: resolvedPaymentStatus }
+            : {}),
           payment_group: payment?.payment_group,
           error_code: payload.data?.error_details?.error_code,
           webhook_event_type: eventType,

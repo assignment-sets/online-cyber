@@ -177,29 +177,38 @@ export function getPaymentStatusBadge(status: string): {
 }
 
 /**
- * Resolves the most specific display status for a payment row (e.g. surfacing
- * "USER_DROPPED" or "CANCELLED" from metadata when the row status is FAILED).
+ * Resolves a payment row's display/filter status into one of the 4 core states
+ * (SUCCESS, PENDING, USER_DROPPED, FAILED), keeping EXPIRED and rare gateway
+ * states folded under FAILED while supporting un-migrated USER_DROPPED metadata.
  */
 export function getEffectivePaymentStatus(
   payment: Pick<PaymentRecord, "status" | "metadata">
 ): string {
-  if (payment.status === "SUCCESS") {
-    return "SUCCESS";
+  if (
+    payment.status === "SUCCESS" ||
+    payment.status === "PENDING" ||
+    payment.status === "USER_DROPPED"
+  ) {
+    return payment.status;
   }
 
   if (
+    payment.status === "FAILED" &&
     payment.metadata &&
     typeof payment.metadata === "object" &&
     !Array.isArray(payment.metadata)
   ) {
     const rawMetaStatus = (payment.metadata as Record<string, unknown>)
       .payment_status;
-    if (typeof rawMetaStatus === "string" && rawMetaStatus.trim()) {
-      return rawMetaStatus.trim();
+    if (
+      typeof rawMetaStatus === "string" &&
+      rawMetaStatus.trim().toUpperCase() === "USER_DROPPED"
+    ) {
+      return "USER_DROPPED";
     }
   }
 
-  return payment.status;
+  return "FAILED";
 }
 
 /**

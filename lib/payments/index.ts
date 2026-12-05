@@ -8,9 +8,16 @@ export type {
   CheckoutResult,
   CheckoutSuccessPayload,
   ConfiguredPaymentProvider,
+  FailurePaymentStatus,
+  NonSuccessPaymentStatus,
   PaymentOutcome,
   PaymentProvider,
+  PaymentStatus,
   PaymentType,
+} from "./types";
+export {
+  PAYMENT_STATUSES,
+  normalizeCashfreePaymentStatus,
 } from "./types";
 export { MockPaymentProvider } from "./mock-provider";
 export type { CashfreePaymentAttempt } from "./cashfree-client";

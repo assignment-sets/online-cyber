@@ -4,6 +4,7 @@ import {
   createCashfreeUpiOrder,
   getCashfreeEnv,
   getConfiguredPaymentProviderName,
+  normalizeCashfreePaymentStatus,
   paiseToInrAmount,
   resolveAppBaseUrl,
   sanitizeCustomerPhone,
@@ -194,5 +195,33 @@ describe("Cashfree helpers & configuration", () => {
     expect(() =>
       verifyCashfreeWebhookSignature(rawBody, staleSig, staleTimestamp)
     ).toThrow(/window|timestamp/i);
+  });
+
+  it("normalizes Cashfree statuses into the 4 core states and folds EXPIRED/rare states into FAILED", () => {
+    expect(normalizeCashfreePaymentStatus("SUCCESS")).toBe("SUCCESS");
+    expect(normalizeCashfreePaymentStatus("pending")).toBe("PENDING");
+    expect(normalizeCashfreePaymentStatus(" USER_DROPPED ")).toBe(
+      "USER_DROPPED"
+    );
+    expect(normalizeCashfreePaymentStatus("FAILED")).toBe("FAILED");
+
+    for (const folded of [
+      "EXPIRED",
+      "TERMINATED",
+      "TERMINATION_REQUESTED",
+      "CANCELLED",
+      "VOID",
+      "FLAGGED",
+      "NOT_ATTEMPTED",
+      "INCOMPLETE",
+      "SOME_FUTURE_STATUS",
+    ]) {
+      expect(normalizeCashfreePaymentStatus(folded)).toBe("FAILED");
+    }
+
+    expect(normalizeCashfreePaymentStatus(undefined, "USER_DROPPED")).toBe(
+      "USER_DROPPED"
+    );
+    expect(normalizeCashfreePaymentStatus("", "FAILED")).toBe("FAILED");
   });
 });

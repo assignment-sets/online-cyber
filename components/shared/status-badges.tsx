@@ -24,17 +24,15 @@ export function ShopStatusBadge({
         className
       )}
     >
-      <span className="relative flex size-2 shrink-0" aria-hidden="true">
-        {isOpen ? (
-          <span className="absolute inline-flex size-full rounded-full bg-success/50 motion-safe:animate-ping" />
-        ) : null}
-        <span
-          className={cn(
-            "relative inline-flex size-2 rounded-full",
-            isOpen ? "bg-success" : "bg-destructive"
-          )}
-        />
-      </span>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "inline-flex size-2 shrink-0 rounded-full ring-4",
+          isOpen
+            ? "bg-success ring-success/15"
+            : "bg-destructive ring-destructive/15"
+        )}
+      />
       {isOpen ? openLabel : closedLabel}
     </span>
   );
@@ -123,10 +121,18 @@ export function getPaymentStatusMeta(status: string): {
       return { label: "Pending", variant: "warning" };
     case "USER_DROPPED":
       return { label: "User Dropped", variant: "secondary" };
+    case "EXPIRED":
+      return { label: "Expired", variant: "secondary" };
     case "CANCELLED":
       return { label: "Cancelled", variant: "secondary" };
     case "VOID":
       return { label: "Void", variant: "secondary" };
+    case "INCOMPLETE":
+      return { label: "Incomplete", variant: "secondary" };
+    case "FLAGGED":
+      return { label: "Flagged", variant: "warning" };
+    case "NOT_ATTEMPTED":
+      return { label: "Not Attempted", variant: "outline" };
     case "FAILED":
       return { label: "Failed", variant: "destructive" };
     default:
