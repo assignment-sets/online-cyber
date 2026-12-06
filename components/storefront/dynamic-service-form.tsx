@@ -623,11 +623,16 @@ export function DynamicServiceForm({
         .catch(() => ({}))) as SubmissionOutcomeResponse;
 
       if (!finalizeResponse.ok) {
-        setPendingInitiation({
-          ...initiation,
-          remainingTargets: [],
-          succeededKeys: initiation.allStorageKeys,
-        });
+        if (finalizeResponse.status === 409) {
+          setPendingInitiation(null);
+          setUploadStatusByClientFileId({});
+        } else {
+          setPendingInitiation({
+            ...initiation,
+            remainingTargets: [],
+            succeededKeys: initiation.allStorageKeys,
+          });
+        }
         setUploadProgress(null);
         const message =
           finalizeData.error ??

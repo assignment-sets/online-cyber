@@ -1,3 +1,4 @@
+import { HeadObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "@/lib/db/database.types";
@@ -19,6 +20,9 @@ interface InMemoryDb {
 }
 
 const mockState = vi.hoisted(() => ({
+  sendR2Command: vi.fn<
+    (command: HeadObjectCommand) => Promise<{ ContentLength: number }>
+  >(),
   db: {
     shop_settings: [],
     services: [],
@@ -41,6 +45,8 @@ vi.mock("@/lib/storage/r2", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/storage/r2")>();
   return {
     ...actual,
+    getR2Bucket: () => "test-bucket",
+    getR2Client: () => ({ send: mockState.sendR2Command }),
     createPresignedUploadUrl: vi.fn<
       (params: { storageKey: string }) => Promise<string>
     >(
@@ -450,6 +456,7 @@ function seedDefaultDb(): void {
 
 beforeEach(() => {
   process.env.PAYMENT_PROVIDER = "mock";
+  mockState.sendR2Command.mockReset();
   seedDefaultDb();
 });
 
@@ -713,7 +720,7 @@ describe("POST /api/requests (Upload-on-Submit initiation & no-files fast path)"
 });
 
 describe("POST /api/requests/[id]/finalize", () => {
-  it("rejects invalid UUID, missing request, non-matching manifest, or purged/non-INITIATED requests", async () => {
+  it("rejects invalid requests and unverified uploads before recording files", async () => {
     const badIdRes = await postFinalize(
       makeJsonRequest("http://localhost/api/requests/not-a-uuid/finalize", {
         uploadedStorageKeys: ["requests/x/inputs/aadhaar_doc/a.pdf"],
@@ -789,6 +796,37 @@ describe("POST /api/requests/[id]/finalize", () => {
     expect(dupRes.status).toBe(400);
     expect(mockState.db.request_files).toHaveLength(0);
     expect(mockState.db.work_requests[0].status).toBe("INITIATED");
+    expect(mockState.sendR2Command).not.toHaveBeenCalled();
+
+    const finalize = () =>
+      postFinalize(
+        makeJsonRequest(`http://localhost/api/requests/${requestId}/finalize`, {
+          uploadedStorageKeys: [expectedKey],
+        }),
+        { params: Promise.resolve({ id: requestId }) }
+      );
+
+    mockState.sendR2Command
+      .mockRejectedValueOnce(
+        new S3ServiceException({
+          name: "NotFound",
+          $fault: "client",
+          $metadata: { httpStatusCode: 404 },
+        })
+      )
+      .mockResolvedValueOnce({ ContentLength: 0 })
+      .mockResolvedValueOnce({ ContentLength: 11999 })
+      .mockRejectedValueOnce(new Error("Storage unavailable"));
+
+    for (const expectedStatus of [409, 409, 409, 503]) {
+      expect((await finalize()).status).toBe(expectedStatus);
+      expect(mockState.db.request_files).toHaveLength(0);
+      expect(mockState.db.work_requests[0].status).toBe("INITIATED");
+    }
+    expect(mockState.sendR2Command).toHaveBeenCalledTimes(4);
+    const [command] = mockState.sendR2Command.mock.calls[0];
+    expect(command).toBeInstanceOf(HeadObjectCommand);
+    expect(command.input).toEqual({ Bucket: "test-bucket", Key: expectedKey });
 
     // Purged INITIATED request cannot be finalized
     mockState.db.work_requests[0].files_purged_at = "2026-11-28T00:00:00.000Z";
@@ -830,6 +868,7 @@ describe("POST /api/requests/[id]/finalize", () => {
     const storageKey: string = initJson.uploadTargets[0].storageKey;
 
     mockState.db.forceNextTokenCollision = true;
+    mockState.sendR2Command.mockResolvedValueOnce({ ContentLength: 50000 });
     const finalizeRes = await postFinalize(
       makeJsonRequest(
         `http://localhost/api/requests/${requestId}/finalize`,
@@ -893,6 +932,7 @@ describe("POST /api/requests/[id]/finalize", () => {
     const requestId: string = initJson.requestId;
     const storageKey: string = initJson.uploadTargets[0].storageKey;
 
+    mockState.sendR2Command.mockResolvedValueOnce({ ContentLength: 40000 });
     const finalizeRes = await postFinalize(
       makeJsonRequest(
         `http://localhost/api/requests/${requestId}/finalize`,
@@ -944,6 +984,7 @@ describe("POST /api/payments/checkout & GET /api/tokens/[token]", () => {
     const initJson = await initRes.json();
     const requestId: string = initJson.requestId;
 
+    mockState.sendR2Command.mockResolvedValueOnce({ ContentLength: 12000 });
     const finalizeRes = await postFinalize(
       makeJsonRequest(
         `http://localhost/api/requests/${requestId}/finalize`,
@@ -1108,6 +1149,7 @@ describe("POST /api/payments/checkout & GET /api/tokens/[token]", () => {
     const requestId: string = initJson.requestId;
     expect(initJson.totalAmountPaise).toBe(5000);
 
+    mockState.sendR2Command.mockResolvedValueOnce({ ContentLength: 250000 });
     const finalizeRes = await postFinalize(
       makeJsonRequest(
         `http://localhost/api/requests/${requestId}/finalize`,

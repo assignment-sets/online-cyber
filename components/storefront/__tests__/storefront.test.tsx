@@ -377,13 +377,14 @@ describe("Storefront Phase 3B UI", () => {
       expect(putCalls).toHaveLength(0);
     });
 
-    it("submits < ₹500 job with files via INITIATED -> parallel PUTs -> finalize -> Work Token auto-copy", async () => {
+    it.each([200, 409, 503])("handles finalize status %i and issues a Work Token", async (initialStatus) => {
       const user = userEvent.setup();
       const writeTextSpy = vi
         .spyOn(navigator.clipboard, "writeText")
         .mockResolvedValue(undefined);
 
       const requestId = "55555555-5555-4555-8555-555555555555";
+      let finalizeAttempts = 0;
       const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
         const url = String(input);
         if (url === "/api/requests" && init?.method === "POST") {
@@ -428,6 +429,13 @@ describe("Storefront Phase 3B UI", () => {
           url === `/api/requests/${requestId}/finalize` &&
           init?.method === "POST"
         ) {
+          finalizeAttempts += 1;
+          if (finalizeAttempts === 1 && initialStatus !== 200) {
+            return Response.json(
+              { error: "Please try again." },
+              { status: initialStatus }
+            );
+          }
           return new Response(
             JSON.stringify({
               status: "PENDING",
@@ -459,6 +467,14 @@ describe("Storefront Phase 3B UI", () => {
         screen.getByRole("button", { name: /Submit & Get Work Token/i })
       );
 
+      if (initialStatus !== 200) {
+        await screen.findByText("Please try again.");
+        const submitLabel = initialStatus === 409
+          ? /Submit & Get Work Token/i
+          : /Retry Failed Uploads/i;
+        await user.click(screen.getByRole("button", { name: submitLabel }));
+      }
+
       await waitFor(() => {
         expect(screen.getByText("OC-8T4W1Q")).toBeInTheDocument();
       });
@@ -470,14 +486,16 @@ describe("Storefront Phase 3B UI", () => {
           String(url).startsWith("https://r2.example.com/upload/") &&
           init?.method === "PUT"
       );
-      expect(putCalls).toHaveLength(2);
+      expect(putCalls).toHaveLength(initialStatus === 409 ? 4 : 2);
+      const initiateCalls = fetchMock.mock.calls.filter(([url]) => url === "/api/requests");
+      expect(initiateCalls).toHaveLength(initialStatus === 409 ? 2 : 1);
 
       const finalizeCalls = fetchMock.mock.calls.filter(
         ([url, init]) =>
           String(url) === `/api/requests/${requestId}/finalize` &&
           init?.method === "POST"
       );
-      expect(finalizeCalls).toHaveLength(1);
+      expect(finalizeCalls).toHaveLength(initialStatus === 200 ? 1 : 2);
     });
 
     it("submits >= ₹500 job with files via INITIATED -> PUTs -> finalize -> MockCheckoutDialog failure retry -> Work Token", async () => {
@@ -1242,8 +1260,14 @@ describe("Storefront Phase 3B UI", () => {
       ).toBeInTheDocument();
       expect(screen.queryByText(/Allowed:/i)).not.toBeInTheDocument();
 
+      const input = screen.getByLabelText(/Aadhaar Card/i);
+      const emptyFile = new File([], "empty.pdf", { type: "application/pdf" });
+      await user.upload(input, emptyFile);
+      expect(screen.getByText(/is empty \(0 bytes\)/i)).toBeInTheDocument();
+      expect(onFilesChange).not.toHaveBeenCalled();
+
       const file = new File(["img"], "aadhaar.png", { type: "image/png" });
-      await user.upload(screen.getByLabelText(/Aadhaar Card/i), file);
+      await user.upload(input, file);
       expect(onFilesChange).toHaveBeenCalledTimes(1);
     });
   });

@@ -1,3 +1,4 @@
+import { HeadObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/db/supabase-admin";
@@ -13,7 +14,9 @@ import {
   dispatchStaffEventInBackground,
   getServiceNameFromSnapshot,
 } from "@/lib/notifications/staff-events";
+import { getR2Bucket, getR2Client } from "@/lib/storage/r2";
 
+const UPLOAD_VERIFICATION_BATCH_SIZE = 5;
 const MAX_TOKEN_UPDATE_ATTEMPTS = 5;
 
 const RequestIdSchema = z.string().uuid("Request id must be a valid UUID.");
@@ -81,10 +84,48 @@ function matchesExpectedManifest(
   return true;
 }
 
+async function verifyStoredUploads(expectedUploads: ExpectedUploadItem[]) {
+  const client = getR2Client();
+  const bucket = getR2Bucket();
+
+  for (
+    let index = 0;
+    index < expectedUploads.length;
+    index += UPLOAD_VERIFICATION_BATCH_SIZE
+  ) {
+    const batch = expectedUploads.slice(
+      index,
+      index + UPLOAD_VERIFICATION_BATCH_SIZE
+    );
+    const matches = await Promise.all(
+      batch.map(async ({ storageKey, sizeBytes }) => {
+        try {
+          const { ContentLength } = await client.send(
+            new HeadObjectCommand({ Bucket: bucket, Key: storageKey })
+          );
+          return ContentLength === sizeBytes;
+        } catch (error) {
+          if (
+            error instanceof S3ServiceException &&
+            error.$metadata.httpStatusCode === 404
+          ) {
+            return false;
+          }
+          throw error;
+        }
+      })
+    );
+    if (matches.includes(false)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
- * POST /api/requests/[id]/finalize — Verifies uploaded storage keys against the
- * INITIATED request manifest, records `request_files`, and transitions to
- * PENDING (with Work Token and files_expire_at = null) or DRAFT_AWAITING_ADVANCE.
+ * POST /api/requests/[id]/finalize — Verifies the INITIATED request manifest
+ * against the submitted keys and R2 object sizes, then records `request_files`
+ * and transitions to PENDING or DRAFT_AWAITING_ADVANCE.
  */
 export async function POST(
   request: NextRequest,
@@ -168,6 +209,26 @@ export async function POST(
       return NextResponse.json(
         { error: "Uploaded files do not match expected upload manifest." },
         { status: 400 }
+      );
+    }
+
+    try {
+      if (!(await verifyStoredUploads(expectedUploads))) {
+        return NextResponse.json(
+          {
+            error: "Some uploads are missing or have an unexpected size. Submit again to re-upload your files.",
+          },
+          { status: 409 }
+        );
+      }
+    } catch (error) {
+      logger.error("Failed to verify uploads in R2", {
+        requestId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return NextResponse.json(
+        { error: "Could not verify your uploads. Please try again." },
+        { status: 503 }
       );
     }
 
