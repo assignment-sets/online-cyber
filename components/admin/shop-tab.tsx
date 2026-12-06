@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { AlertCircleIcon, RefreshCwIcon, SaveIcon } from "lucide-react";
 import { toast } from "sonner";
-import { ShopStatusBadge } from "@/components/shared/status-badges";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -153,12 +152,9 @@ export function ShopTab({
                 className="justify-between rounded-lg border p-3"
               >
                 <div className="flex flex-col gap-1">
-                  <div className="flex items-center gap-2">
-                    <FieldLabel htmlFor="shop-is-open">
-                      Storefront Availability
-                    </FieldLabel>
-                    <ShopStatusBadge isOpen={isOpen} />
-                  </div>
+                  <FieldLabel htmlFor="shop-is-open">
+                    Storefront Availability
+                  </FieldLabel>
                   <FieldDescription>
                     When closed, customers see the closed notice and orders are
                     flagged Submitted While Closed.

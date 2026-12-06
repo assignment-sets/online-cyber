@@ -9,8 +9,8 @@ import {
   LayersIcon,
   LogOutIcon,
   MapPinOffIcon,
+  PrinterIcon,
   ReceiptIndianRupeeIcon,
-  ShieldCheckIcon,
   StoreIcon,
   UsersIcon,
 } from "lucide-react";
@@ -245,6 +245,18 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
 
   const isOwner = staff.role === "owner";
 
+  const navTabs = [
+    { value: "queue", label: "Work Queue", icon: InboxIcon },
+    { value: "services", label: "Services & Pricing", icon: LayersIcon },
+    { value: "shop", label: "Shop & Contact", icon: StoreIcon },
+    {
+      value: "payments",
+      label: "Payments & Tokens",
+      icon: ReceiptIndianRupeeIcon,
+    },
+    ...(isOwner ? [{ value: "staff", label: "Staff", icon: UsersIcon }] : []),
+  ];
+
   if (geoBlockedReason) {
     return (
       <main className="flex min-h-screen items-center justify-center px-4 py-12">
@@ -377,18 +389,21 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
       >
         Skip to main content
       </a>
-      <header className="border-b bg-card">
-        <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
-              <ShieldCheckIcon className="size-4" aria-hidden="true" />
+      <header className="sticky top-0 z-30 border-b bg-card/95 backdrop-blur-md">
+        <div className="mx-auto flex h-14 w-full max-w-7xl items-center justify-between gap-2 px-3 sm:h-auto sm:gap-3 sm:px-6 sm:py-3">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-2xs">
+              <PrinterIcon className="size-4" aria-hidden="true" />
             </div>
             <div className="flex min-w-0 flex-col">
               <h1
                 translate="no"
-                className="font-heading text-sm font-semibold tracking-tight text-balance"
+                className="truncate font-heading text-sm font-semibold tracking-tight"
               >
-                onlineCyber Staff Terminal
+                <span className="sm:hidden">onlineCyber</span>
+                <span className="hidden sm:inline">
+                  onlineCyber Staff Terminal
+                </span>
               </h1>
               <p className="truncate text-xs text-muted-foreground">
                 {staff.username}
@@ -398,11 +413,16 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
             </div>
           </div>
 
-          <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {shop ? (
               <label
                 htmlFor="header-shop-toggle"
-                className="flex h-8 cursor-pointer items-center gap-2.5 rounded-lg border px-3 text-sm select-none has-disabled:cursor-progress"
+                className={cn(
+                  "flex h-8 cursor-pointer items-center gap-2 rounded-full border px-2.5 text-xs transition-colors select-none has-disabled:cursor-progress sm:gap-2.5 sm:rounded-lg sm:px-3 sm:text-sm",
+                  shop.is_open
+                    ? "border-success/30 bg-success/8"
+                    : "border-border bg-muted/40"
+                )}
               >
                 <Switch
                   id="header-shop-toggle"
@@ -414,22 +434,30 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
                 <span
                   aria-live="polite"
                   className={cn(
-                    "min-w-[5.5rem] font-medium",
+                    "font-medium sm:min-w-[5.5rem]",
                     shop.is_open ? "text-foreground" : "text-muted-foreground"
                   )}
                 >
-                  {shop.is_open ? "Shop Open" : "Shop Closed"}
+                  <span className="sm:hidden">
+                    {shop.is_open ? "Open" : "Closed"}
+                  </span>
+                  <span className="hidden sm:inline">
+                    {shop.is_open ? "Shop Open" : "Shop Closed"}
+                  </span>
                 </span>
               </label>
             ) : shopLoading ? (
-              <Skeleton className="h-8 w-36 rounded-lg" />
+              <Skeleton className="h-8 w-24 rounded-full sm:w-36 sm:rounded-lg" />
             ) : null}
 
             {notifications.supported ? (
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={notifications.busy || notifications.permission === "denied"}
+                className="hidden md:inline-flex"
+                disabled={
+                  notifications.busy || notifications.permission === "denied"
+                }
                 title={
                   notifications.permission === "denied"
                     ? "Notifications are blocked in browser settings"
@@ -465,6 +493,9 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
             <Button
               variant="ghost"
               size="sm"
+              aria-label="Sign Out"
+              title="Sign Out"
+              className="size-8 px-0 sm:w-auto sm:px-2.5"
               disabled={signingOut}
               onClick={() => void handleSignOut()}
             >
@@ -473,7 +504,7 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
               ) : (
                 <LogOutIcon data-icon="inline-start" aria-hidden="true" />
               )}
-              Sign Out
+              <span className="hidden sm:inline">Sign Out</span>
             </Button>
           </div>
         </div>
@@ -482,7 +513,7 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
       <main
         id="admin-main-content"
         tabIndex={-1}
-        className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 sm:px-6"
+        className="mx-auto w-full max-w-7xl flex-1 px-3 pt-4 pb-[calc(6rem+env(safe-area-inset-bottom))] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 sm:px-6 md:py-6"
       >
         <Tabs
           value={activeTab}
@@ -491,32 +522,16 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
           }}
           className="gap-4"
         >
-          <TabsList className="h-auto min-h-8 w-full flex-wrap justify-start gap-1 group-data-horizontal/tabs:h-auto sm:w-fit">
-            <TabsTrigger value="queue">
-              <InboxIcon data-icon="inline-start" aria-hidden="true" />
-              Work Queue
-            </TabsTrigger>
-            <TabsTrigger value="services">
-              <LayersIcon data-icon="inline-start" aria-hidden="true" />
-              Services &amp; Pricing
-            </TabsTrigger>
-            <TabsTrigger value="shop">
-              <StoreIcon data-icon="inline-start" aria-hidden="true" />
-              Shop &amp; Contact
-            </TabsTrigger>
-            <TabsTrigger value="payments">
-              <ReceiptIndianRupeeIcon
-                data-icon="inline-start"
-                aria-hidden="true"
-              />
-              Payments &amp; Tokens
-            </TabsTrigger>
-            {isOwner ? (
-              <TabsTrigger value="staff">
-                <UsersIcon data-icon="inline-start" aria-hidden="true" />
-                Staff
-              </TabsTrigger>
-            ) : null}
+          <TabsList className="hidden h-auto min-h-8 w-fit flex-wrap justify-start gap-1 group-data-horizontal/tabs:h-auto md:inline-flex">
+            {navTabs.map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <TabsTrigger key={tab.value} value={tab.value}>
+                  <Icon data-icon="inline-start" aria-hidden="true" />
+                  {tab.label}
+                </TabsTrigger>
+              );
+            })}
           </TabsList>
 
           <TabsContent value="queue" className="min-w-0">
@@ -559,6 +574,36 @@ export function AdminTerminal({ staff }: AdminTerminalProps) {
           ) : null}
         </Tabs>
       </main>
+
+      <nav
+        aria-label="Mobile terminal navigation"
+        className="pointer-events-none fixed inset-x-0 bottom-[max(0.875rem,env(safe-area-inset-bottom))] z-40 flex justify-center px-5 md:hidden"
+      >
+        <div className="pointer-events-auto flex w-full max-w-sm items-center justify-between gap-1.5 rounded-full border border-border/80 bg-popover/95 p-1.5 shadow-lg shadow-foreground/10 ring-1 ring-foreground/5 backdrop-blur-md">
+          {navTabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.value;
+            return (
+              <button
+                key={tab.value}
+                type="button"
+                aria-label={tab.label}
+                title={tab.label}
+                aria-current={isActive ? "page" : undefined}
+                onClick={() => setActiveTab(tab.value)}
+                className={cn(
+                  "flex h-12 flex-1 items-center justify-center rounded-full transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                  isActive
+                    ? "bg-primary text-primary-foreground shadow-xs"
+                    : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                )}
+              >
+                <Icon className="size-5" aria-hidden="true" />
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 }
