@@ -450,6 +450,19 @@ export type Database = {
           should_dispatch: boolean
         }[]
       }
+      finalize_cashfree_payment: {
+        Args: { p_candidate_token: string; p_metadata: Json; p_payment_id: string }
+        Returns: {
+          already_finalized: boolean
+          amount_paid_paise: number
+          request_id: string
+          request_status: string
+          service_snapshot: Json
+          token: string | null
+          token_issued: boolean
+          total_amount_paise: number
+        }[]
+      }
       flush_staff_notification_dispatch: {
         Args: { p_cooldown_seconds: number; p_event_type: string }
         Returns: number

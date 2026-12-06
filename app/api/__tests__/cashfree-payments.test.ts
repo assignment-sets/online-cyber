@@ -10,6 +10,7 @@ type PaymentRow = Database["public"]["Tables"]["payments"]["Row"];
 const mockState = vi.hoisted(() => ({
   workRequests: [] as WorkRequestRow[],
   payments: [] as PaymentRow[],
+  failFinalization: false,
   pgCreateOrder: vi.fn<
     (req: { order_id?: string }) => Promise<{
       data: {
@@ -190,6 +191,57 @@ vi.mock("@/lib/db/supabase-admin", () => {
   return {
     getSupabaseAdmin: () => ({
       from: (table: "work_requests" | "payments") => new QueryBuilder(table),
+      rpc: (
+        name: "finalize_cashfree_payment",
+        args: Database["public"]["Functions"]["finalize_cashfree_payment"]["Args"]
+      ) => ({
+        async single() {
+          if (name !== "finalize_cashfree_payment") {
+            throw new Error(`Unexpected RPC: ${name}`);
+          }
+          if (mockState.failFinalization) {
+            return { data: null, error: { message: "Work request update failed" } };
+          }
+
+          const payment = mockState.payments.find(
+            (row) => row.id === args.p_payment_id && row.provider === "cashfree"
+          )!;
+          const request = mockState.workRequests.find(
+            (row) => row.id === payment.request_id
+          )!;
+          const alreadyFinalized = payment.status === "SUCCESS";
+          let tokenIssued = false;
+
+          if (!alreadyFinalized) {
+            if (payment.payment_type === "advance") {
+              tokenIssued = request.token === null;
+              request.token ??= args.p_candidate_token;
+              if (tokenIssued || request.status === "DRAFT_AWAITING_ADVANCE") {
+                request.status = "PENDING";
+              }
+              request.files_expire_at = null;
+            }
+            request.amount_paid_paise += payment.amount_paise;
+            payment.status = "SUCCESS";
+            payment.completed_at = new Date().toISOString();
+            payment.metadata = args.p_metadata;
+          }
+
+          return {
+            data: {
+              already_finalized: alreadyFinalized,
+              amount_paid_paise: request.amount_paid_paise,
+              request_id: request.id,
+              request_status: request.status,
+              service_snapshot: request.service_snapshot,
+              token: request.token,
+              token_issued: tokenIssued,
+              total_amount_paise: request.total_amount_paise,
+            },
+            error: null,
+          };
+        },
+      }),
     }),
   };
 });
@@ -267,6 +319,7 @@ beforeEach(() => {
     APP_URL: "https://online-cyber.vercel.app",
   };
   mockState.payments = [];
+  mockState.failFinalization = false;
   mockState.pgCreateOrder.mockReset();
   mockState.pgFetchOrder.mockReset();
   mockState.pgFetchPayments.mockReset();
@@ -527,7 +580,7 @@ describe("Cashfree UPI Checkout, Verify, and Webhook routes", () => {
     expect(mockState.payments).toHaveLength(1);
   });
 
-  it("POST /api/payments/verify finalizes PAID order once and is idempotent on repeat calls", async () => {
+  it("POST /api/payments/verify retries failed finalization and credits a PAID order only once", async () => {
     mockState.payments.push({
       id: "pay-1",
       request_id: REQ_ID,
@@ -549,6 +602,27 @@ describe("Cashfree UPI Checkout, Verify, and Webhook routes", () => {
         order_amount: 275,
       },
     });
+
+    mockState.failFinalization = true;
+    await expect(
+      postVerify(
+        new NextRequest("http://localhost/api/payments/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ orderId: "oc_test_order_1" }),
+        })
+      )
+    ).rejects.toThrow("Failed to finalize Cashfree payment: Work request update failed");
+    expect(mockState.payments[0]).toMatchObject({
+      status: "PENDING",
+      completed_at: null,
+    });
+    expect(mockState.workRequests[0]).toMatchObject({
+      status: "DRAFT_AWAITING_ADVANCE",
+      token: null,
+      amount_paid_paise: 0,
+    });
+    mockState.failFinalization = false;
 
     const firstRes = await postVerify(
       new NextRequest("http://localhost/api/payments/verify", {

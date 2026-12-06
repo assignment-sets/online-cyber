@@ -475,7 +475,7 @@ export async function finalizeCashfreePayment(params: {
 
   const { data: payment, error: paymentFetchError } = await supabase
     .from("payments")
-    .select("id, request_id, payment_type, amount_paise, status, metadata")
+    .select("id, request_id, amount_paise, status, metadata")
     .eq("provider", "cashfree")
     .eq("provider_ref", orderId)
     .maybeSingle();
@@ -587,70 +587,48 @@ export async function finalizeCashfreePayment(params: {
     };
   }
 
-  // Atomically claim any non-SUCCESS status -> SUCCESS so concurrent webhook & verify never double-credit.
-  // Also allows recovering a previously FAILED / USER_DROPPED / EXPIRED payment if Cashfree confirms PAID.
-  const nowIso = new Date().toISOString();
-  const { data: claimedPayment, error: claimError } = await supabase
-    .from("payments")
-    .update({
-      status: "SUCCESS",
-      completed_at: nowIso,
-      metadata: mergedMetadata,
-    })
-    .eq("id", payment.id)
-    .neq("status", "SUCCESS")
-    .select("id")
-    .maybeSingle();
+  for (let attempt = 0; attempt < MAX_TOKEN_UPDATE_ATTEMPTS; attempt += 1) {
+    const { data: finalized, error } = await supabase
+      .rpc("finalize_cashfree_payment", {
+        p_payment_id: payment.id,
+        p_metadata: mergedMetadata,
+        p_candidate_token: generateWorkToken(),
+      })
+      .single();
 
-  if (claimError) {
-    throw new Error(
-      `Failed to claim Cashfree payment completion: ${claimError.message}`
-    );
-  }
+    if (error) {
+      if (isTokenUniqueCollision(error)) {
+        continue;
+      }
+      throw new Error(`Failed to finalize Cashfree payment: ${error.message}`);
+    }
 
-  if (!claimedPayment) {
-    const { data: latestRequest, error: reloadError } = await supabase
-      .from("work_requests")
-      .select(
-        "id, token, status, service_snapshot, total_amount_paise, amount_paid_paise"
-      )
-      .eq("id", payment.request_id)
-      .maybeSingle();
-
-    if (reloadError || !latestRequest) {
-      throw new Error(
-        `Failed to reload work request after concurrent payment finalization.`
-      );
+    if (finalized.token_issued && finalized.token) {
+      dispatchStaffEventInBackground({
+        type: "WORK_SUBMITTED",
+        requestId: finalized.request_id,
+        token: finalized.token,
+        serviceName: getServiceNameFromSnapshot(finalized.service_snapshot),
+      });
     }
 
     return {
       found: true,
-      alreadyFinalized: true,
+      alreadyFinalized: finalized.already_finalized,
       status: "SUCCESS",
       paymentRef: orderId,
-      token: latestRequest.token,
-      requestStatus: latestRequest.status,
-      totalAmountPaise: latestRequest.total_amount_paise,
-      amountPaidPaise: latestRequest.amount_paid_paise,
+      token: finalized.token,
+      requestStatus: finalized.request_status,
+      totalAmountPaise: finalized.total_amount_paise,
+      amountPaidPaise: finalized.amount_paid_paise,
       balanceDuePaise: Math.max(
         0,
-        latestRequest.total_amount_paise - latestRequest.amount_paid_paise
+        finalized.total_amount_paise - finalized.amount_paid_paise
       ),
     };
   }
 
-  const payload = await applySuccessfulWorkRequestPayment({
-    workRequest,
-    paymentType: payment.payment_type,
-    amountPaise: payment.amount_paise,
-    paymentRef: orderId,
-  });
-
-  return {
-    found: true,
-    alreadyFinalized: false,
-    ...payload,
-  };
+  throw new Error("Failed to generate a unique work token after advance payment.");
 }
 
 export interface ReconcilePaymentCandidate {
