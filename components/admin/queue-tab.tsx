@@ -8,6 +8,7 @@ import {
   RefreshCwIcon,
   RotateCcwIcon,
   SearchIcon,
+  SlidersHorizontalIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -200,6 +201,7 @@ export function QueueTab({
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
     null
   );
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const appliedFiltersRef = useRef<QueueFilters>({
     status: "ACTIVE",
@@ -543,19 +545,27 @@ export function QueueTab({
     })),
   ];
 
+  const activeExtraFilterCount = [
+    statusFilter !== "ACTIVE",
+    assigneeFilter !== "ALL",
+    ageFilter !== "ALL",
+    fromDate !== "",
+    toDate !== "",
+  ].filter(Boolean).length;
+
   return (
     <div className="flex flex-col gap-4">
       <Card>
         <CardHeader>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-col gap-0.5">
               <CardTitle>Work Queue</CardTitle>
-              <CardDescription>
+              <CardDescription className="hidden sm:block">
                 Active jobs. Search by token, phone, or email to recover a lost
                 token.
               </CardDescription>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex shrink-0 items-center gap-2 sm:gap-3">
               {syncWarning ? (
                 <output
                   aria-live="polite"
@@ -574,6 +584,9 @@ export function QueueTab({
               <Button
                 variant="ghost"
                 size="sm"
+                aria-label="Refresh work queue"
+                title="Refresh"
+                className="size-8 px-0 sm:w-auto sm:px-2.5"
                 onClick={() =>
                   void loadRequests(appliedFiltersRef.current, {
                     silent: false,
@@ -582,179 +595,235 @@ export function QueueTab({
                 disabled={loading}
               >
                 <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
-                Refresh
+                <span className="hidden sm:inline">Refresh</span>
               </Button>
             </div>
           </div>
         </CardHeader>
-        <CardContent className="flex flex-col gap-4">
+        <CardContent className="flex flex-col gap-3 sm:gap-4">
           <form
-            onSubmit={handleSearchSubmit}
-            className="grid grid-cols-1 gap-3 rounded-lg bg-muted/50 p-3 md:grid-cols-12 md:items-end"
+            onSubmit={(event) => {
+              handleSearchSubmit(event);
+              setMobileFiltersOpen(false);
+            }}
+            className="flex flex-col gap-2.5 md:grid md:grid-cols-12 md:items-end md:gap-3 md:rounded-lg md:bg-muted/50 md:p-3"
           >
-            <Field className="md:col-span-6">
-              <FieldLabel htmlFor="queue-search-input">
-                Token, Phone, or Email
-              </FieldLabel>
-              <Input
-                id="queue-search-input"
-                name="q"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="OC-7K9P3M, phone, or email…"
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-              />
-            </Field>
+            <div className="flex items-center gap-1.5 md:contents">
+              <Field className="min-w-0 flex-1 md:col-span-6">
+                <FieldLabel
+                  htmlFor="queue-search-input"
+                  className="sr-only md:not-sr-only"
+                >
+                  Token, Phone, or Email
+                </FieldLabel>
+                <Input
+                  id="queue-search-input"
+                  name="q"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="Search token, phone, or email…"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                />
+              </Field>
 
-            <Field className="md:col-span-3">
-              <FieldLabel htmlFor="queue-status-select">Status</FieldLabel>
-              <Select
-                items={[...STATUS_FILTER_ITEMS]}
-                value={statusFilter}
-                onValueChange={(value) => {
-                  if (value) {
-                    const nextStatus = value as StatusFilterValue;
-                    setStatusFilter(nextStatus);
-                    const nextFilters: QueueFilters = {
-                      status: nextStatus,
-                      assignee: assigneeFilter,
-                      age: ageFilter,
-                      q: searchQuery,
-                      from: fromDate,
-                      to: toDate,
-                    };
-                    appliedFiltersRef.current = nextFilters;
-                    void loadRequests(nextFilters, { silent: false });
-                  }
-                }}
-              >
-                <SelectTrigger id="queue-status-select" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent alignItemWithTrigger={false}>
-                  <SelectGroup>
-                    {STATUS_FILTER_ITEMS.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-
-            <Field className="md:col-span-3">
-              <FieldLabel htmlFor="queue-assignee-select">Assignee</FieldLabel>
-              <Select
-                items={assigneeFilterItems}
-                value={assigneeFilter}
-                onValueChange={(value) => {
-                  if (value) {
-                    setAssigneeFilter(value);
-                    const nextFilters: QueueFilters = {
-                      status: statusFilter,
-                      assignee: value,
-                      age: ageFilter,
-                      q: searchQuery,
-                      from: fromDate,
-                      to: toDate,
-                    };
-                    appliedFiltersRef.current = nextFilters;
-                    void loadRequests(nextFilters, { silent: false });
-                  }
-                }}
-              >
-                <SelectTrigger id="queue-assignee-select" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent alignItemWithTrigger={false}>
-                  <SelectGroup>
-                    {assigneeFilterItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-
-            <Field className="md:col-span-4">
-              <FieldLabel htmlFor="queue-age-select">Idle Time</FieldLabel>
-              <Select
-                items={[...AGE_FILTER_ITEMS]}
-                value={ageFilter}
-                onValueChange={(value) => {
-                  if (value) {
-                    const nextAge = value as WorkAgeFilter;
-                    setAgeFilter(nextAge);
-                    const nextFilters: QueueFilters = {
-                      status: statusFilter,
-                      assignee: assigneeFilter,
-                      age: nextAge,
-                      q: searchQuery,
-                      from: fromDate,
-                      to: toDate,
-                    };
-                    appliedFiltersRef.current = nextFilters;
-                    void loadRequests(nextFilters, { silent: false });
-                  }
-                }}
-              >
-                <SelectTrigger id="queue-age-select" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent alignItemWithTrigger={false}>
-                  <SelectGroup>
-                    {AGE_FILTER_ITEMS.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-
-            <Field className="md:col-span-3">
-              <FieldLabel htmlFor="queue-from-date">From</FieldLabel>
-              <Input
-                id="queue-from-date"
-                name="from"
-                type="date"
-                value={fromDate}
-                onChange={(event) => setFromDate(event.target.value)}
-              />
-            </Field>
-
-            <Field className="md:col-span-3">
-              <FieldLabel htmlFor="queue-to-date">To</FieldLabel>
-              <Input
-                id="queue-to-date"
-                name="to"
-                type="date"
-                value={toDate}
-                onChange={(event) => setToDate(event.target.value)}
-              />
-            </Field>
-
-            <div className="flex items-center gap-2 md:col-span-2 md:justify-end">
-              <Button type="submit" size="sm" disabled={loading}>
-                <SearchIcon data-icon="inline-start" aria-hidden="true" />
-                Filter
-              </Button>
               <Button
                 type="button"
-                variant="ghost"
-                size="icon-sm"
-                title="Reset filters"
-                aria-label="Reset filters"
-                onClick={handleReset}
-                disabled={loading}
+                variant={
+                  mobileFiltersOpen || activeExtraFilterCount > 0
+                    ? "secondary"
+                    : "outline"
+                }
+                size="icon"
+                aria-label="Toggle filters"
+                aria-expanded={mobileFiltersOpen}
+                onClick={() => setMobileFiltersOpen((prev) => !prev)}
+                className="relative shrink-0 md:hidden"
               >
-                <RotateCcwIcon aria-hidden="true" />
+                <SlidersHorizontalIcon aria-hidden="true" />
+                {activeExtraFilterCount > 0 ? (
+                  <span className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground tabular-nums">
+                    {activeExtraFilterCount}
+                  </span>
+                ) : null}
               </Button>
+
+              <Button
+                type="submit"
+                size="icon"
+                aria-label="Apply search"
+                disabled={loading}
+                className="shrink-0 md:hidden"
+              >
+                <SearchIcon aria-hidden="true" />
+              </Button>
+            </div>
+
+            <div
+              className={cn(
+                "grid grid-cols-2 gap-2.5 rounded-lg border bg-muted/40 p-3 md:contents",
+                !mobileFiltersOpen && "hidden md:contents"
+              )}
+            >
+              <Field className="col-span-1 md:col-span-3">
+                <FieldLabel htmlFor="queue-status-select">Status</FieldLabel>
+                <Select
+                  items={[...STATUS_FILTER_ITEMS]}
+                  value={statusFilter}
+                  onValueChange={(value) => {
+                    if (value) {
+                      const nextStatus = value as StatusFilterValue;
+                      setStatusFilter(nextStatus);
+                      const nextFilters: QueueFilters = {
+                        status: nextStatus,
+                        assignee: assigneeFilter,
+                        age: ageFilter,
+                        q: searchQuery,
+                        from: fromDate,
+                        to: toDate,
+                      };
+                      appliedFiltersRef.current = nextFilters;
+                      void loadRequests(nextFilters, { silent: false });
+                    }
+                  }}
+                >
+                  <SelectTrigger id="queue-status-select" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      {STATUS_FILTER_ITEMS.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+
+              <Field className="col-span-1 md:col-span-3">
+                <FieldLabel htmlFor="queue-assignee-select">
+                  Assignee
+                </FieldLabel>
+                <Select
+                  items={assigneeFilterItems}
+                  value={assigneeFilter}
+                  onValueChange={(value) => {
+                    if (value) {
+                      setAssigneeFilter(value);
+                      const nextFilters: QueueFilters = {
+                        status: statusFilter,
+                        assignee: value,
+                        age: ageFilter,
+                        q: searchQuery,
+                        from: fromDate,
+                        to: toDate,
+                      };
+                      appliedFiltersRef.current = nextFilters;
+                      void loadRequests(nextFilters, { silent: false });
+                    }
+                  }}
+                >
+                  <SelectTrigger id="queue-assignee-select" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      {assigneeFilterItems.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+
+              <Field className="col-span-2 md:col-span-4">
+                <FieldLabel htmlFor="queue-age-select">Idle Time</FieldLabel>
+                <Select
+                  items={[...AGE_FILTER_ITEMS]}
+                  value={ageFilter}
+                  onValueChange={(value) => {
+                    if (value) {
+                      const nextAge = value as WorkAgeFilter;
+                      setAgeFilter(nextAge);
+                      const nextFilters: QueueFilters = {
+                        status: statusFilter,
+                        assignee: assigneeFilter,
+                        age: nextAge,
+                        q: searchQuery,
+                        from: fromDate,
+                        to: toDate,
+                      };
+                      appliedFiltersRef.current = nextFilters;
+                      void loadRequests(nextFilters, { silent: false });
+                    }
+                  }}
+                >
+                  <SelectTrigger id="queue-age-select" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      {AGE_FILTER_ITEMS.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+
+              <Field className="col-span-1 md:col-span-3">
+                <FieldLabel htmlFor="queue-from-date">From</FieldLabel>
+                <Input
+                  id="queue-from-date"
+                  name="from"
+                  type="date"
+                  value={fromDate}
+                  onChange={(event) => setFromDate(event.target.value)}
+                />
+              </Field>
+
+              <Field className="col-span-1 md:col-span-3">
+                <FieldLabel htmlFor="queue-to-date">To</FieldLabel>
+                <Input
+                  id="queue-to-date"
+                  name="to"
+                  type="date"
+                  value={toDate}
+                  onChange={(event) => setToDate(event.target.value)}
+                />
+              </Field>
+
+              <div className="col-span-2 flex items-center justify-end gap-2 pt-1 md:col-span-2 md:pt-0">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  title="Reset filters"
+                  aria-label="Reset filters"
+                  onClick={() => {
+                    handleReset();
+                    setMobileFiltersOpen(false);
+                  }}
+                  disabled={loading}
+                  className="md:size-7 md:px-0"
+                >
+                  <RotateCcwIcon
+                    data-icon="inline-start"
+                    aria-hidden="true"
+                  />
+                  <span className="md:hidden">Reset</span>
+                </Button>
+                <Button type="submit" size="sm" disabled={loading}>
+                  <SearchIcon data-icon="inline-start" aria-hidden="true" />
+                  Filter
+                </Button>
+              </div>
             </div>
           </form>
 
