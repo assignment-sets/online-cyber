@@ -4,8 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircleIcon,
   CheckCircle2Icon,
+  CheckIcon,
+  CopyIcon,
   PlayIcon,
   RefreshCwIcon,
+  UploadIcon,
+  UserIcon,
   XCircleIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -23,12 +27,10 @@ import {
 } from "@/components/ui/dialog";
 import {
   Field,
-  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -37,7 +39,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
 import {
   Sheet,
   SheetContent,
@@ -49,6 +50,11 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { SubmittedWhileClosedIndicator } from "@/components/admin/submitted-while-closed-indicator";
 import {
   extractApiError,
@@ -177,6 +183,114 @@ async function fetchRequestDetailPayload(id: string): Promise<{
   }
 }
 
+function formatFieldKey(key: string): string {
+  const words = key
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!words) return key;
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function CopyInlineButton({
+  value,
+  label,
+  text,
+  tooltip,
+}: {
+  value: string;
+  label: string;
+  text?: string;
+  tooltip?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast.error("Unable to copy to clipboard.");
+    }
+  }
+
+  const button = (
+    <Button
+      type="button"
+      variant="ghost"
+      size={text ? "xs" : "icon-xs"}
+      aria-label={label}
+      onClick={() => void handleCopy()}
+      className={cn(
+        "shrink-0 text-muted-foreground hover:text-foreground",
+        text && "h-6 px-1.5 text-xs font-normal"
+      )}
+    >
+      {copied ? (
+        <CheckIcon
+          data-icon={text ? "inline-start" : undefined}
+          className="text-success"
+          aria-hidden="true"
+        />
+      ) : (
+        <CopyIcon
+          data-icon={text ? "inline-start" : undefined}
+          aria-hidden="true"
+        />
+      )}
+      {text ? <span>{copied ? "Copied" : text}</span> : null}
+    </Button>
+  );
+
+  if (!tooltip) {
+    return button;
+  }
+
+  return (
+    <Tooltip>
+      <TooltipTrigger render={button} />
+      <TooltipContent side="top" sideOffset={4}>
+        {copied ? "Copied" : tooltip}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function DisabledTooltipWrap({
+  reason,
+  className,
+  children,
+}: {
+  reason: string | null;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  if (!reason) {
+    return <>{children}</>;
+  }
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            className={cn(
+              "inline-flex cursor-not-allowed outline-none",
+              className
+            )}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={6}>
+        {reason}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 /**
  * Side-sheet inspector for a single work request: form answers, files, deliverables, payments, and lifecycle transitions.
  */
@@ -299,16 +413,11 @@ export function RequestDetailSheet({
     }
   }
 
-  async function handleDeliverableUpload(
-    event: React.ChangeEvent<HTMLInputElement>
-  ) {
-    const fileList = event.target.files;
-    if (!fileList || fileList.length === 0 || !detail) {
+  async function uploadDeliverableFiles(files: File[]) {
+    if (files.length === 0 || !detail) {
       return;
     }
 
-    const files = Array.from(fileList);
-    event.target.value = "";
     setUploadingFiles(true);
     setActionError(null);
 
@@ -400,6 +509,19 @@ export function RequestDetailSheet({
     } finally {
       setUploadingFiles(false);
     }
+  }
+
+  async function handleDeliverableUpload(
+    event: React.ChangeEvent<HTMLInputElement>
+  ) {
+    const fileList = event.target.files;
+    if (!fileList || fileList.length === 0) {
+      return;
+    }
+
+    const files = Array.from(fileList);
+    event.target.value = "";
+    await uploadDeliverableFiles(files);
   }
 
   async function handleAssignment(
@@ -583,21 +705,48 @@ export function RequestDetailSheet({
   const balanceDuePaise = workRequest
     ? Math.max(0, workRequest.total_amount_paise - workRequest.amount_paid_paise)
     : 0;
+  const assigneeDisplayName = currentAssignee?.username ?? "another staff";
+  const workBlockedReason =
+    hasStaffContext && !isAssigned
+      ? "Claim or assign first"
+      : hasStaffContext && isAssignedToOther && !isOwner
+        ? `Assigned to ${assigneeDisplayName}`
+        : null;
+  const startWorkDisabledReason = workBlockedReason;
+  const completeDisabledReason =
+    workBlockedReason ??
+    (missingOnlineDeliverable ? "Upload a deliverable first" : null);
+  const cancelDisabledReason = !canCancelRequest
+    ? `Assigned to ${assigneeDisplayName}`
+    : null;
+  const assigneeInitial = currentAssignee?.username
+    ? currentAssignee.username.trim().charAt(0).toUpperCase()
+    : "";
 
   return (
     <>
       <Sheet open={Boolean(requestId)} onOpenChange={onOpenChange}>
         <SheetContent
           side="right"
-          className="w-full overflow-y-auto overscroll-contain sm:max-w-xl"
+          className="gap-0 overflow-hidden p-0 data-[side=right]:w-full data-[side=right]:max-w-none data-[side=right]:border-l-0 data-[side=right]:sm:max-w-[520px] data-[side=right]:sm:border-l data-[side=right]:lg:max-w-[560px]"
         >
-          <SheetHeader className="border-b">
-            <div className="flex flex-wrap items-center gap-2 pr-8">
-              <SheetTitle translate={workRequest?.token ? "no" : undefined}>
+          <SheetHeader className="shrink-0 gap-1 border-b bg-popover px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3.5 pr-12">
+            <div className="flex flex-wrap items-center gap-2">
+              <SheetTitle
+                translate={workRequest?.token ? "no" : undefined}
+                className="text-base font-semibold tracking-tight"
+              >
                 {workRequest?.token
                   ? `Token ${workRequest.token}`
                   : "Request Details"}
               </SheetTitle>
+              {workRequest?.token ? (
+                <CopyInlineButton
+                  value={workRequest.token}
+                  label={`Copy token ${workRequest.token}`}
+                  tooltip="Copy token"
+                />
+              ) : null}
               {statusInfo ? (
                 <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
               ) : null}
@@ -605,426 +754,481 @@ export function RequestDetailSheet({
                 <SubmittedWhileClosedIndicator />
               ) : null}
             </div>
-            <SheetDescription>
+            <SheetDescription className="text-xs text-muted-foreground">
               {snapshotMeta
-                ? `${snapshotMeta.name} • ${snapshotMeta.isCollectibleOnline ? "Online Download" : "Physical Pickup"}`
-                : "Inspect customer submission, files, payments, and actions."}
+                ? `${snapshotMeta.name} · ${snapshotMeta.isCollectibleOnline ? "Online Download" : "Physical Pickup"}`
+                : "Request details"}
             </SheetDescription>
           </SheetHeader>
 
-          <div className="flex flex-1 flex-col gap-5 p-4">
+          {!loading &&
+          !loadError &&
+          detail &&
+          workRequest &&
+          workRequest.status !== "INITIATED" &&
+          workRequest.status !== "DRAFT_AWAITING_ADVANCE" ? (
+            <div className="flex shrink-0 flex-col gap-2.5 border-b bg-muted/30 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-medium",
+                    isAssigned
+                      ? "bg-foreground/10 text-foreground"
+                      : "border border-dashed border-muted-foreground/40 text-muted-foreground"
+                  )}
+                >
+                  {isAssigned ? (
+                    assigneeInitial || "S"
+                  ) : (
+                    <UserIcon className="size-3.5" />
+                  )}
+                </span>
+
+                <div className="flex min-w-0 flex-col">
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm">
+                    {isAssigned ? (
+                      <span className="truncate font-medium text-foreground">
+                        {isAssignedToMe ? (
+                          <>
+                            You{" "}
+                            <span className="font-normal text-muted-foreground">
+                              ({currentAssignee?.username ?? "assigned"})
+                            </span>
+                          </>
+                        ) : (
+                          (currentAssignee?.username ?? "Assigned")
+                        )}
+                      </span>
+                    ) : (
+                      <span className="font-medium text-muted-foreground">
+                        Unassigned
+                      </span>
+                    )}
+
+                    {isAssigned &&
+                    canWorkOnRequest &&
+                    currentAssigneeMeta?.isOnline === false ? (
+                      <span className="text-xs text-muted-foreground">
+                        · Offline
+                      </span>
+                    ) : null}
+
+                    {activeAgeTier && activeAgeLabel ? (
+                      <span
+                        title={`Last activity: ${formatDateTime(workRequest.updated_at)}`}
+                        className={cn(
+                          "inline-flex items-center gap-1 text-xs tabular-nums",
+                          activeAgeTier === "stale"
+                            ? "font-medium text-destructive"
+                            : activeAgeTier === "aging"
+                              ? "font-medium text-warning"
+                              : "text-muted-foreground"
+                        )}
+                      >
+                        <span aria-hidden="true">·</span>
+                        {activeAgeTier !== "fresh" ? (
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "size-1.5 shrink-0 rounded-full",
+                              activeAgeTier === "stale"
+                                ? "bg-destructive"
+                                : "bg-warning"
+                            )}
+                          />
+                        ) : null}
+                        Idle {activeAgeLabel}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {workRequest.assigned_at ? (
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      Assigned {formatDateTime(workRequest.assigned_at)}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+
+              {canWorkOnRequest && hasStaffContext ? (
+                <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                  {!isAssigned ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={assignmentPending || statusPending !== null}
+                      onClick={() => void handleAssignment({ action: "claim" })}
+                    >
+                      {assignmentPending ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : null}
+                      Claim
+                    </Button>
+                  ) : null}
+
+                  {isAssignedToOther && isOwner && currentStaff ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={assignmentPending || statusPending !== null}
+                      onClick={() =>
+                        void handleAssignment({
+                          action: "assign",
+                          assigneeStaffId: currentStaff.staffId,
+                          expectedAssigneeId: workRequest.assigned_staff_id,
+                        })
+                      }
+                    >
+                      {assignmentPending ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : null}
+                      Take Over
+                    </Button>
+                  ) : null}
+
+                  {isOwner && assignTargets.length > 0 ? (
+                    <Select
+                      items={assignSelectItems}
+                      value=""
+                      disabled={assignmentPending || statusPending !== null}
+                      onValueChange={(value) => {
+                        if (value) {
+                          void handleAssignment({
+                            action: "assign",
+                            assigneeStaffId: value,
+                            expectedAssigneeId:
+                              workRequest.assigned_staff_id ?? null,
+                          });
+                        }
+                      }}
+                    >
+                      <SelectTrigger
+                        aria-label={
+                          isAssigned
+                            ? "Reassign request"
+                            : "Assign request to staff"
+                        }
+                        size="sm"
+                        className="min-w-32 bg-background"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent
+                        align="end"
+                        alignItemWithTrigger={false}
+                        className="w-auto min-w-60 max-w-80"
+                      >
+                        <SelectGroup>
+                          {assignTargets.map((item) => (
+                            <SelectItem key={item.value} value={item.value}>
+                              {item.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  ) : null}
+
+                  {isAssigned && (isAssignedToMe || isOwner) ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={assignmentPending || statusPending !== null}
+                      onClick={() =>
+                        void handleAssignment({
+                          action: "unassign",
+                          expectedAssigneeId: workRequest.assigned_staff_id,
+                        })
+                      }
+                    >
+                      Release
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5">
             {loading ? (
               <output
                 aria-live="polite"
                 aria-label="Loading request details"
-                className="flex flex-col gap-3"
+                className="flex flex-col gap-4 py-5"
               >
-                <Skeleton className="h-20 w-full" />
-                <Skeleton className="h-32 w-full" />
-                <Skeleton className="h-28 w-full" />
+                <Skeleton className="h-16 w-full rounded-lg" />
+                <Skeleton className="h-24 w-full rounded-lg" />
+                <Skeleton className="h-24 w-full rounded-lg" />
               </output>
             ) : loadError ? (
-              <Alert variant="destructive">
-                <AlertCircleIcon aria-hidden="true" />
-                <AlertTitle>Unable to load request</AlertTitle>
-                <AlertDescription className="flex flex-col gap-2">
-                  <span>{loadError}</span>
-                  {requestId ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="w-fit"
-                      onClick={() => void fetchDetail(requestId)}
-                    >
-                      <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
-                      Retry
-                    </Button>
-                  ) : null}
-                </AlertDescription>
-              </Alert>
+              <div className="py-5">
+                <Alert variant="destructive">
+                  <AlertCircleIcon aria-hidden="true" />
+                  <AlertTitle>Unable to load request</AlertTitle>
+                  <AlertDescription className="flex flex-col gap-2">
+                    <span>{loadError}</span>
+                    {requestId ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="w-fit"
+                        onClick={() => void fetchDetail(requestId)}
+                      >
+                        <RefreshCwIcon
+                          data-icon="inline-start"
+                          aria-hidden="true"
+                        />
+                        Retry
+                      </Button>
+                    ) : null}
+                  </AlertDescription>
+                </Alert>
+              </div>
             ) : detail && workRequest ? (
-              <>
-                {actionError ? (
-                  <Alert variant="destructive">
-                    <AlertCircleIcon aria-hidden="true" />
-                    <AlertTitle>Action failed</AlertTitle>
-                    <AlertDescription>{actionError}</AlertDescription>
-                  </Alert>
+              <div className="divide-y divide-border/70">
+                {actionError ||
+                workRequest.status === "INITIATED" ||
+                (workRequest.status === "CANCELED" &&
+                  workRequest.cancellation_reason) ? (
+                  <div className="flex flex-col gap-2.5 py-4">
+                    {actionError ? (
+                      <Alert variant="destructive">
+                        <AlertCircleIcon aria-hidden="true" />
+                        <AlertTitle>Action failed</AlertTitle>
+                        <AlertDescription>{actionError}</AlertDescription>
+                      </Alert>
+                    ) : null}
+
+                    {workRequest.status === "INITIATED" ? (
+                      <Alert variant="info">
+                        <AlertCircleIcon aria-hidden="true" />
+                        <AlertTitle>File Uploads In Progress</AlertTitle>
+                        <AlertDescription>
+                          Customer started submitting this request; file uploads
+                          have not finalized yet. Auto-purges after 24 hours if
+                          abandoned.
+                        </AlertDescription>
+                      </Alert>
+                    ) : null}
+
+                    {workRequest.status === "CANCELED" &&
+                    workRequest.cancellation_reason ? (
+                      <Alert variant="destructive">
+                        <XCircleIcon aria-hidden="true" />
+                        <AlertTitle>Cancellation Reason</AlertTitle>
+                        <AlertDescription>
+                          {workRequest.cancellation_reason}
+                        </AlertDescription>
+                      </Alert>
+                    ) : null}
+                  </div>
                 ) : null}
 
-                {workRequest.status === "INITIATED" ? (
-                  <Alert variant="info">
-                    <AlertCircleIcon aria-hidden="true" />
-                    <AlertTitle>File Uploads In Progress</AlertTitle>
-                    <AlertDescription>
-                      Customer started submitting this request; file uploads
-                      have not finalized yet. Auto-purges after 24 hours if
-                      abandoned.
-                    </AlertDescription>
-                  </Alert>
-                ) : null}
-
-                {workRequest.status === "CANCELED" &&
-                workRequest.cancellation_reason ? (
-                  <Alert variant="destructive">
-                    <XCircleIcon aria-hidden="true" />
-                    <AlertTitle>Cancellation Reason</AlertTitle>
-                    <AlertDescription>
-                      {workRequest.cancellation_reason}
-                    </AlertDescription>
-                  </Alert>
-                ) : null}
-
-                {hasStaffContext && canWorkOnRequest && !isAssigned ? (
-                  <Alert variant="info">
-                    <AlertCircleIcon aria-hidden="true" />
-                    <AlertTitle>Claim or assign required</AlertTitle>
-                    <AlertDescription>
-                      Claim or assign this request before starting work or
-                      uploading deliverables.
-                    </AlertDescription>
-                  </Alert>
-                ) : null}
-
-                {hasStaffContext &&
-                canWorkOnRequest &&
-                isAssignedToOther &&
-                !isOwner ? (
-                  <Alert variant="warning">
-                    <AlertCircleIcon aria-hidden="true" />
-                    <AlertTitle>
-                      Assigned to {currentAssignee?.username ?? "another staff member"}
-                    </AlertTitle>
-                    <AlertDescription>
-                      Only the assigned staff member or owner can process this
-                      request.
-                    </AlertDescription>
-                  </Alert>
-                ) : null}
-
-                {workRequest.status !== "INITIATED" &&
-                workRequest.status !== "DRAFT_AWAITING_ADVANCE" ? (
-                  <section className="flex flex-col gap-2">
-                    <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                      Assignment
-                    </h3>
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-3">
-                      <div className="flex flex-col gap-0.5">
-                        <div className="flex items-center gap-2">
-                          {isAssigned ? (
-                            <Badge
-                              variant={isAssignedToMe ? "info" : "secondary"}
-                            >
-                              {isAssignedToMe
-                                ? `You (${currentAssignee?.username ?? "assigned"})`
-                                : (currentAssignee?.username ?? "Assigned")}
-                            </Badge>
-                          ) : (
-                            <span className="text-sm font-medium text-muted-foreground">
-                              Unassigned
-                            </span>
-                          )}
-                          {isAssigned &&
-                          canWorkOnRequest &&
-                          currentAssigneeMeta?.isOnline === false ? (
-                            <span className="text-xs text-muted-foreground">
-                              Offline
-                            </span>
-                          ) : null}
-                          {activeAgeTier && activeAgeLabel && workRequest ? (
-                            <span
-                              title={`Last activity: ${formatDateTime(workRequest.updated_at)}`}
-                              className={cn(
-                                "inline-flex items-center gap-1 text-xs font-medium tabular-nums",
-                                activeAgeTier === "stale"
-                                  ? "text-destructive"
-                                  : activeAgeTier === "aging"
-                                    ? "text-warning"
-                                    : "text-success"
-                              )}
-                            >
-                              <span
-                                aria-hidden="true"
-                                className={cn(
-                                  "size-1.5 shrink-0 rounded-full",
-                                  activeAgeTier === "stale"
-                                    ? "bg-destructive"
-                                    : activeAgeTier === "aging"
-                                      ? "bg-warning"
-                                      : "bg-success"
-                                )}
-                              />
-                              Idle {activeAgeLabel}
-                            </span>
-                          ) : null}
-                        </div>
-                        {workRequest.assigned_at ? (
-                          <span className="text-xs text-muted-foreground tabular-nums">
-                            Assigned {formatDateTime(workRequest.assigned_at)}
-                          </span>
+                <section className="flex flex-col gap-3 py-4">
+                  <h3 className="text-xs font-medium text-muted-foreground">
+                    Customer &amp; timing
+                  </h3>
+                  <div className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-xs text-muted-foreground">
+                        Phone
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <span className="font-medium tabular-nums">
+                          {workRequest.customer_phone || "—"}
+                        </span>
+                        {workRequest.customer_phone ? (
+                          <CopyInlineButton
+                            value={workRequest.customer_phone}
+                            label="Copy customer phone"
+                            tooltip="Copy phone"
+                          />
                         ) : null}
                       </div>
-
-                      {canWorkOnRequest && hasStaffContext ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          {!isAssigned ? (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={
-                                assignmentPending || statusPending !== null
-                              }
-                              onClick={() =>
-                                void handleAssignment({ action: "claim" })
-                              }
-                            >
-                              {assignmentPending ? (
-                                <Spinner data-icon="inline-start" />
-                              ) : null}
-                              Claim
-                            </Button>
-                          ) : null}
-
-                          {isAssignedToOther && isOwner && currentStaff ? (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={
-                                assignmentPending || statusPending !== null
-                              }
-                              onClick={() =>
-                                void handleAssignment({
-                                  action: "assign",
-                                  assigneeStaffId: currentStaff.staffId,
-                                  expectedAssigneeId:
-                                    workRequest.assigned_staff_id,
-                                })
-                              }
-                            >
-                              {assignmentPending ? (
-                                <Spinner data-icon="inline-start" />
-                              ) : null}
-                              Take Over
-                            </Button>
-                          ) : null}
-
-                          {isOwner && assignTargets.length > 0 ? (
-                            <Select
-                              items={assignSelectItems}
-                              value=""
-                              disabled={
-                                assignmentPending || statusPending !== null
-                              }
-                              onValueChange={(value) => {
-                                if (value) {
-                                  void handleAssignment({
-                                    action: "assign",
-                                    assigneeStaffId: value,
-                                    expectedAssigneeId:
-                                      workRequest.assigned_staff_id ?? null,
-                                  });
-                                }
-                              }}
-                            >
-                              <SelectTrigger
-                                aria-label={
-                                  isAssigned
-                                    ? "Reassign request"
-                                    : "Assign request to staff"
-                                }
-                                size="sm"
-                                className="min-w-36"
-                              >
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent alignItemWithTrigger={false}>
-                                <SelectGroup>
-                                  {assignTargets.map((item) => (
-                                    <SelectItem
-                                      key={item.value}
-                                      value={item.value}
-                                    >
-                                      {item.label}
-                                    </SelectItem>
-                                  ))}
-                                </SelectGroup>
-                              </SelectContent>
-                            </Select>
-                          ) : null}
-
-                          {isAssigned && (isAssignedToMe || isOwner) ? (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              disabled={
-                                assignmentPending || statusPending !== null
-                              }
-                              onClick={() =>
-                                void handleAssignment({
-                                  action: "unassign",
-                                  expectedAssigneeId:
-                                    workRequest.assigned_staff_id,
-                                })
-                              }
-                            >
-                              Release
-                            </Button>
-                          ) : null}
-                        </div>
-                      ) : null}
                     </div>
-                  </section>
-                ) : null}
 
-                <section className="flex flex-col gap-2">
-                  <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                    Customer &amp; Timing
-                  </h3>
-                  <div className="grid grid-cols-1 gap-2 rounded-lg border bg-card p-3 text-sm sm:grid-cols-2">
-                    <div>
-                      <div className="text-xs text-muted-foreground">Phone</div>
-                      <div className="font-medium">
-                        {workRequest.customer_phone || "—"}
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-xs text-muted-foreground">
+                        Email
+                      </span>
+                      <div className="flex min-w-0 items-center gap-1">
+                        <span
+                          className="truncate font-medium"
+                          title={workRequest.customer_email ?? undefined}
+                        >
+                          {workRequest.customer_email || "—"}
+                        </span>
+                        {workRequest.customer_email ? (
+                          <CopyInlineButton
+                            value={workRequest.customer_email}
+                            label="Copy customer email"
+                            tooltip="Copy email"
+                          />
+                        ) : null}
                       </div>
                     </div>
-                    <div className="min-w-0">
-                      <div className="text-xs text-muted-foreground">Email</div>
-                      <div className="truncate font-medium">
-                        {workRequest.customer_email || "—"}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-xs text-muted-foreground">
-                        Submitted At
-                      </div>
-                      <div className="tabular-nums">
+
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-xs text-muted-foreground">
+                        Submitted
+                      </span>
+                      <span className="tabular-nums text-foreground">
                         {formatDateTime(workRequest.created_at)}
-                      </div>
+                      </span>
                     </div>
-                    <div>
-                      <div className="text-xs text-muted-foreground">
-                        Completed / Canceled At
-                      </div>
-                      <div className="tabular-nums">
-                        {formatDateTime(workRequest.terminal_at)}
-                      </div>
-                    </div>
-                    {workRequest.customer_note ? (
-                      <div className="sm:col-span-2">
-                        <div className="text-xs text-muted-foreground">
-                          Customer Note
-                        </div>
-                        <div className="whitespace-pre-wrap">
-                          {workRequest.customer_note}
-                        </div>
+
+                    {workRequest.terminal_at ? (
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <span className="text-xs text-muted-foreground">
+                          {workRequest.status === "CANCELED"
+                            ? "Canceled"
+                            : "Completed"}
+                        </span>
+                        <span className="tabular-nums text-foreground">
+                          {formatDateTime(workRequest.terminal_at)}
+                        </span>
                       </div>
                     ) : null}
                   </div>
+
+                  {workRequest.customer_note ? (
+                    <div className="flex flex-col gap-1 pt-1">
+                      <span className="text-xs text-muted-foreground">
+                        Note
+                      </span>
+                      <p className="border-l-2 border-border pl-3 text-sm whitespace-pre-wrap text-foreground">
+                        {workRequest.customer_note}
+                      </p>
+                    </div>
+                  ) : null}
                 </section>
 
-                <section className="flex flex-col gap-2">
-                  <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                    Submitted Form Values
-                  </h3>
-                  {formEntries.length === 0 ? (
-                    <div className="rounded-lg border bg-card p-3 text-sm text-muted-foreground">
-                      No custom form answers submitted.
-                    </div>
-                  ) : (
-                    <dl className="grid grid-cols-1 gap-2 rounded-lg border bg-card p-3 text-sm sm:grid-cols-2">
+                {formEntries.length > 0 ? (
+                  <section className="flex flex-col gap-3 py-4">
+                    <h3 className="text-xs font-medium text-muted-foreground">
+                      Form details
+                    </h3>
+                    <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
                       {formEntries.map(([key, value]) => (
-                        <div key={key} className="flex flex-col gap-0.5">
-                          <dt className="font-mono text-xs text-muted-foreground">
-                            {key}
+                        <div key={key} className="flex min-w-0 flex-col gap-0.5">
+                          <dt
+                            title={key}
+                            className="truncate text-xs text-muted-foreground"
+                          >
+                            {formatFieldKey(key)}
                           </dt>
-                          <dd className="break-words font-medium">
+                          <dd className="break-words font-medium text-foreground">
                             {formatFormValue(value)}
                           </dd>
                         </div>
                       ))}
                     </dl>
-                  )}
-                </section>
-
-                <section className="flex flex-col gap-2">
-                  <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                    Customer Input Files ({detail.inputFiles.length})
-                  </h3>
-                  <RequestFileList
-                    files={detail.inputFiles}
-                    kind="input"
-                    emptyMessage="No input documents uploaded."
-                  />
-                </section>
-
-                {snapshotMeta?.isCollectibleOnline ? (
-                  <section className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                        Finished Deliverables ({detail.outputFiles.length})
-                      </h3>
-                    </div>
-
-                    {canWorkOnRequest && canActOnWork ? (
-                      <div className="flex flex-col gap-2 rounded-lg border border-dashed bg-card p-3">
-                        <Field>
-                          <FieldLabel htmlFor="deliverable-upload-input">
-                            Upload Deliverable(s)
-                          </FieldLabel>
-                          <div className="flex items-center gap-2">
-                            <Input
-                              id="deliverable-upload-input"
-                              type="file"
-                              multiple
-                              disabled={uploadingFiles}
-                              onChange={handleDeliverableUpload}
-                            />
-                            {uploadingFiles ? (
-                              <output
-                                aria-live="polite"
-                                className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
-                              >
-                                <Spinner />
-                                <span>Uploading…</span>
-                              </output>
-                            ) : null}
-                          </div>
-                          <FieldDescription>
-                            Files attach directly to this token for customer
-                            download.
-                          </FieldDescription>
-                        </Field>
-                      </div>
-                    ) : null}
-
-                    <RequestFileList
-                      files={detail.outputFiles}
-                      kind="deliverable"
-                      emptyMessage="No deliverables uploaded yet."
-                    />
                   </section>
                 ) : null}
 
-                <Separator />
+                <section className="flex flex-col gap-4 py-4">
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-medium text-muted-foreground">
+                        Input files
+                      </h3>
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {detail.inputFiles.length}
+                      </span>
+                    </div>
+                    <RequestFileList
+                      files={detail.inputFiles}
+                      kind="input"
+                      emptyMessage="No input files."
+                    />
+                  </div>
 
-                <section className="flex flex-col gap-2">
-                  <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                    Payments Breakdown
+                  {snapshotMeta?.isCollectibleOnline ? (
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-xs font-medium text-muted-foreground">
+                          Deliverables
+                        </h3>
+                        <span className="text-xs text-muted-foreground tabular-nums">
+                          {detail.outputFiles.length}
+                        </span>
+                      </div>
+
+                      {detail.outputFiles.length > 0 ? (
+                        <RequestFileList
+                          files={detail.outputFiles}
+                          kind="deliverable"
+                          emptyMessage="No deliverables uploaded."
+                        />
+                      ) : !(canWorkOnRequest && canActOnWork) ? (
+                        <p className="text-xs text-muted-foreground">
+                          No deliverables uploaded.
+                        </p>
+                      ) : null}
+
+                      {canWorkOnRequest && canActOnWork ? (
+                        <div>
+                          <input
+                            id="deliverable-upload-input"
+                            name="deliverables"
+                            type="file"
+                            multiple
+                            disabled={uploadingFiles}
+                            onChange={handleDeliverableUpload}
+                            className="peer sr-only"
+                          />
+                          <label
+                            htmlFor="deliverable-upload-input"
+                            className={cn(
+                              "flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-dashed border-border bg-muted/20 px-3.5 py-2.5 text-sm transition-colors hover:border-foreground/30 hover:bg-muted/40 peer-focus-visible:border-ring peer-focus-visible:ring-3 peer-focus-visible:ring-ring/50",
+                              uploadingFiles && "pointer-events-none opacity-60"
+                            )}
+                          >
+                            <span className="flex items-center gap-2.5 font-medium text-foreground">
+                              {uploadingFiles ? (
+                                <Spinner />
+                              ) : (
+                                <UploadIcon
+                                  className="size-4 text-muted-foreground"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span aria-live="polite">
+                                {uploadingFiles
+                                  ? "Uploading…"
+                                  : "Upload Deliverable(s)"}
+                              </span>
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              Browse
+                            </span>
+                          </label>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </section>
+
+                <section className="flex flex-col gap-3 py-4">
+                  <h3 className="text-xs font-medium text-muted-foreground">
+                    Payments
                   </h3>
                   <PaymentSummaryStrip
                     totalAmountPaise={workRequest.total_amount_paise}
                     amountPaidPaise={workRequest.amount_paid_paise}
                     balanceDuePaise={balanceDuePaise}
                     compact
+                    className="rounded-lg border-border/70 bg-muted/30"
                   />
 
                   {detail.payments.length === 0 ? (
-                    <div className="text-xs text-muted-foreground">
-                      No payment records logged yet.
-                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      No payment records yet.
+                    </p>
                   ) : (
                     <div className="flex flex-col gap-2">
                       {detail.payments.map((payment) => {
@@ -1035,79 +1239,101 @@ export function RequestDetailSheet({
                         return (
                           <div
                             key={payment.id}
-                            className="flex flex-col gap-2 rounded-lg border bg-card p-2.5 text-xs"
+                            className="overflow-hidden rounded-lg border border-border/80 bg-card/60"
                           >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
                               <div className="flex items-center gap-2">
-                                <Badge
-                                  variant={
-                                    payment.payment_type === "advance"
-                                      ? "info"
-                                      : "secondary"
-                                  }
-                                  className="capitalize"
-                                >
+                                <span className="text-sm font-medium capitalize text-foreground">
                                   {payment.payment_type}
-                                </Badge>
-                                <span className="font-medium tabular-nums">
+                                </span>
+                                <span className="text-sm font-semibold text-foreground tabular-nums">
                                   {formatPaiseToInr(payment.amount_paise)}
                                 </span>
                                 <Badge variant={badge.variant}>
                                   {badge.label}
                                 </Badge>
                               </div>
-                              <div className="min-w-0 text-muted-foreground tabular-nums">
-                                <span
-                                  translate="no"
-                                  className="break-all font-mono"
-                                >
-                                  {payment.provider_ref}
-                                </span>{" "}
-                                • {formatDateTime(payment.created_at)}
+
+                              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                                <span className="tabular-nums">
+                                  {formatDateTime(payment.created_at)}
+                                </span>
+                                {payment.provider_ref ? (
+                                  <CopyInlineButton
+                                    value={payment.provider_ref}
+                                    label="Copy order ID"
+                                    text="Order ID"
+                                    tooltip={`Copy ${payment.provider_ref}`}
+                                  />
+                                ) : null}
                               </div>
                             </div>
 
                             {attempts.length > 0 ? (
-                              <>
-                                <Separator />
-                                <div className="flex flex-col gap-1.5">
-                                  <div className="font-medium text-muted-foreground">
-                                    Attempts ({attempts.length})
-                                  </div>
-                                  <ul className="flex flex-col gap-1">
-                                    {attempts.map((attempt) => {
-                                      const attemptBadge =
-                                        getPaymentStatusBadge(attempt.status);
-                                      return (
-                                        <li
-                                          key={attempt.cfPaymentId}
-                                          className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1.5"
+                              <ul className="divide-y divide-border/60 border-t bg-muted/20">
+                                {attempts.map((attempt) => {
+                                  const attemptBadge = getPaymentStatusBadge(
+                                    attempt.status
+                                  );
+                                  const dotClass =
+                                    attemptBadge.variant === "success"
+                                      ? "bg-success"
+                                      : attemptBadge.variant === "destructive"
+                                        ? "bg-destructive"
+                                        : attemptBadge.variant === "warning"
+                                          ? "bg-warning"
+                                          : "bg-muted-foreground";
+                                  const textClass =
+                                    attemptBadge.variant === "success"
+                                      ? "text-success"
+                                      : attemptBadge.variant === "destructive"
+                                        ? "text-destructive"
+                                        : attemptBadge.variant === "warning"
+                                          ? "text-warning"
+                                          : "text-muted-foreground";
+                                  return (
+                                    <li
+                                      key={attempt.cfPaymentId}
+                                      className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs"
+                                    >
+                                      <div className="flex min-w-0 items-center gap-2">
+                                        <span
+                                          aria-hidden="true"
+                                          className={cn(
+                                            "size-1.5 shrink-0 rounded-full",
+                                            dotClass
+                                          )}
+                                        />
+                                        <span
+                                          className={cn(
+                                            "font-medium",
+                                            textClass
+                                          )}
                                         >
-                                          <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                            <Badge variant={attemptBadge.variant}>
-                                              {attemptBadge.label}
-                                            </Badge>
-                                            <span
-                                              translate="no"
-                                              className="break-all font-mono text-foreground"
-                                            >
-                                              CF #{attempt.cfPaymentId}
-                                            </span>
-                                            {attempt.paymentGroup ? (
-                                              <span className="text-muted-foreground uppercase">
-                                                {attempt.paymentGroup}
-                                              </span>
-                                            ) : null}
-                                          </div>
-                                          <span className="text-muted-foreground tabular-nums">
-                                            {formatDateTime(attempt.updatedAt)}
+                                          {attemptBadge.label}
+                                        </span>
+                                        {attempt.paymentGroup ? (
+                                          <span className="text-muted-foreground uppercase">
+                                            {attempt.paymentGroup}
                                           </span>
-                                        </li>
-                                      );
-                                    })}
-                                  </ul>
-                                </div>
-                              </>
+                                        ) : null}
+                                      </div>
+
+                                      <div className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+                                        <span className="tabular-nums">
+                                          {formatDateTime(attempt.updatedAt)}
+                                        </span>
+                                        <CopyInlineButton
+                                          value={attempt.cfPaymentId}
+                                          label={`Copy payment ID ${attempt.cfPaymentId}`}
+                                          text="ID"
+                                          tooltip={`Copy CF #${attempt.cfPaymentId}`}
+                                        />
+                                      </div>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
                             ) : null}
                           </div>
                         );
@@ -1115,79 +1341,96 @@ export function RequestDetailSheet({
                     </div>
                   )}
                 </section>
-
-                {canWorkOnRequest && canActOnWork && missingOnlineDeliverable ? (
-                  <Alert variant="warning">
-                    <AlertCircleIcon aria-hidden="true" />
-                    <AlertTitle>Deliverable required</AlertTitle>
-                    <AlertDescription>
-                      Upload at least one finished deliverable file before
-                      marking this online-collectible request completed.
-                    </AlertDescription>
-                  </Alert>
-                ) : null}
-              </>
+              </div>
             ) : null}
           </div>
 
           {workRequest && canWorkOnRequest ? (
-            <SheetFooter className="border-t bg-muted/40">
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                {workRequest.status === "PENDING" ? (
+            <SheetFooter className="shrink-0 border-t bg-popover px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <DisabledTooltipWrap
+                  reason={cancelDisabledReason}
+                  className="w-full sm:w-auto"
+                >
                   <Button
-                    variant="secondary"
+                    variant="destructive"
+                    className="w-full sm:w-auto"
                     disabled={
-                      !canActOnWork ||
+                      !canCancelRequest ||
                       statusPending !== null ||
                       uploadingFiles ||
                       assignmentPending
                     }
-                    onClick={() => void handleStatusTransition("IN_PROGRESS")}
+                    onClick={() => {
+                      setCancelValidationError(null);
+                      setCancelDialogOpen(true);
+                    }}
                   >
-                    {statusPending === "IN_PROGRESS" ? (
-                      <Spinner data-icon="inline-start" />
-                    ) : (
-                      <PlayIcon data-icon="inline-start" aria-hidden="true" />
-                    )}
-                    Start Work
+                    <XCircleIcon data-icon="inline-start" aria-hidden="true" />
+                    Cancel / Reject
                   </Button>
-                ) : null}
+                </DisabledTooltipWrap>
 
-                <Button
-                  variant="success"
-                  disabled={
-                    !canActOnWork ||
-                    statusPending !== null ||
-                    uploadingFiles ||
-                    assignmentPending ||
-                    missingOnlineDeliverable
-                  }
-                  onClick={() => void handleStatusTransition("COMPLETED")}
-                >
-                  {statusPending === "COMPLETED" ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : (
-                    <CheckCircle2Icon data-icon="inline-start" aria-hidden="true" />
-                  )}
-                  Mark Completed
-                </Button>
+                <div className="flex items-center gap-2">
+                  {workRequest.status === "PENDING" ? (
+                    <DisabledTooltipWrap
+                      reason={startWorkDisabledReason}
+                      className="flex-1 sm:flex-none"
+                    >
+                      <Button
+                        variant="secondary"
+                        className="w-full sm:w-auto"
+                        disabled={
+                          !canActOnWork ||
+                          statusPending !== null ||
+                          uploadingFiles ||
+                          assignmentPending
+                        }
+                        onClick={() =>
+                          void handleStatusTransition("IN_PROGRESS")
+                        }
+                      >
+                        {statusPending === "IN_PROGRESS" ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <PlayIcon
+                            data-icon="inline-start"
+                            aria-hidden="true"
+                          />
+                        )}
+                        Start Work
+                      </Button>
+                    </DisabledTooltipWrap>
+                  ) : null}
 
-                <Button
-                  variant="destructive"
-                  disabled={
-                    !canCancelRequest ||
-                    statusPending !== null ||
-                    uploadingFiles ||
-                    assignmentPending
-                  }
-                  onClick={() => {
-                    setCancelValidationError(null);
-                    setCancelDialogOpen(true);
-                  }}
-                >
-                  <XCircleIcon data-icon="inline-start" aria-hidden="true" />
-                  Cancel / Reject
-                </Button>
+                  <DisabledTooltipWrap
+                    reason={completeDisabledReason}
+                    className="flex-1 sm:flex-none"
+                  >
+                    <Button
+                      variant="success"
+                      className="w-full sm:w-auto"
+                      disabled={
+                        !canActOnWork ||
+                        statusPending !== null ||
+                        uploadingFiles ||
+                        assignmentPending ||
+                        missingOnlineDeliverable
+                      }
+                      onClick={() => void handleStatusTransition("COMPLETED")}
+                    >
+                      {statusPending === "COMPLETED" ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : (
+                        <CheckCircle2Icon
+                          data-icon="inline-start"
+                          aria-hidden="true"
+                        />
+                      )}
+                      Mark Completed
+                    </Button>
+                  </DisabledTooltipWrap>
+                </div>
               </div>
             </SheetFooter>
           ) : null}
@@ -1201,15 +1444,14 @@ export function RequestDetailSheet({
           setCancelDialogOpen(nextOpen);
         }}
       >
-        <DialogContent className="overscroll-contain">
-          <DialogHeader>
+        <DialogContent className="gap-4 p-5 overscroll-contain sm:max-w-md">
+          <DialogHeader className="gap-1 pr-8">
             <DialogTitle>Cancel / Reject Request</DialogTitle>
             <DialogDescription>
-              Provide a clear cancellation reason. This note is shown to the
-              customer on token lookup.
+              Shown to the customer on token lookup.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleCancelSubmit} className="flex flex-col gap-4">
+          <form onSubmit={handleCancelSubmit} className="flex flex-col gap-5">
             <FieldGroup>
               <Field data-invalid={Boolean(cancelValidationError) || undefined}>
                 <FieldLabel htmlFor="cancellation-reason-input">
@@ -1220,8 +1462,9 @@ export function RequestDetailSheet({
                   id="cancellation-reason-input"
                   name="cancellationReason"
                   autoComplete="off"
-                  placeholder="e.g., Uploaded document is blurry; please resubmit or contact counter…"
+                  placeholder="Reason for canceling…"
                   rows={3}
+                  className="resize-none"
                   value={cancellationReason}
                   onChange={(event) => {
                     setCancellationReason(event.target.value);
@@ -1232,22 +1475,19 @@ export function RequestDetailSheet({
                   aria-invalid={Boolean(cancelValidationError) || undefined}
                   disabled={statusPending === "CANCELED"}
                 />
-                <FieldDescription>
-                  Minimum 3 characters required.
-                </FieldDescription>
                 {cancelValidationError ? (
                   <FieldError>{cancelValidationError}</FieldError>
                 ) : null}
               </Field>
             </FieldGroup>
-            <DialogFooter>
+            <DialogFooter className="-mx-5 -mb-5 px-5 py-3.5">
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => setCancelDialogOpen(false)}
                 disabled={statusPending === "CANCELED"}
               >
-                Keep Request
+                Back
               </Button>
               <Button
                 type="submit"
