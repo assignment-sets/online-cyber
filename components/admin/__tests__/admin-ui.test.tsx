@@ -682,17 +682,22 @@ describe("Admin & Owner Terminal UI", () => {
     });
     expect(screen.getByText("bob")).toBeInTheDocument();
 
-    // Open unassigned request in sheet -> Start Work & Mark Completed are disabled
+    // Open unassigned request in sheet -> Start Work & Mark Completed are disabled with tooltip disclosure
     const inspectButtons = screen.getAllByRole("button", { name: "Inspect" });
     await user.click(inspectButtons[0]);
 
     await waitFor(() => {
-      expect(screen.getByText("Claim or assign required")).toBeInTheDocument();
+      expect(screen.getByText("Token OC-UNAS1")).toBeInTheDocument();
     });
-    expect(screen.getByRole("button", { name: "Start Work" })).toBeDisabled();
+    const startWorkBtn = screen.getByRole("button", { name: "Start Work" });
+    expect(startWorkBtn).toBeDisabled();
     expect(
       screen.getByRole("button", { name: "Mark Completed" })
     ).toBeDisabled();
+    await user.hover(startWorkBtn.parentElement!);
+    await waitFor(() => {
+      expect(screen.getByText("Claim or assign first")).toBeInTheDocument();
+    });
 
     // Admin claims the task from the sheet -> Start Work becomes enabled & Release appears
     await user.click(screen.getByRole("button", { name: "Claim" }));
@@ -708,18 +713,23 @@ describe("Admin & Owner Terminal UI", () => {
       expect(screen.getByText("You")).toBeInTheDocument();
     });
 
-    // Open bob's request as admin -> actions disabled, no Release/Take Over buttons
+    // Open bob's request as admin -> actions disabled with tooltip, no Release/Take Over buttons
     const refreshedInspectButtons = screen.getAllByRole("button", {
       name: "Inspect",
     });
     await user.click(refreshedInspectButtons[1]);
 
     await waitFor(() => {
+      expect(screen.getByText("Token OC-OTHR2")).toBeInTheDocument();
+    });
+    const markCompletedBtn = screen.getByRole("button", {
+      name: "Mark Completed",
+    });
+    expect(markCompletedBtn).toBeDisabled();
+    await user.hover(markCompletedBtn.parentElement!);
+    await waitFor(() => {
       expect(screen.getByText("Assigned to bob")).toBeInTheDocument();
     });
-    expect(
-      screen.getByRole("button", { name: "Mark Completed" })
-    ).toBeDisabled();
     expect(
       screen.queryByRole("button", { name: "Release" })
     ).not.toBeInTheDocument();
@@ -1079,8 +1089,12 @@ describe("Admin & Owner Terminal UI", () => {
     expect(screen.getByText("Busy")).toBeInTheDocument();
     expect(screen.getByText("Online")).toBeInTheDocument();
     expect(screen.getByText("Offline")).toBeInTheDocument();
-    expect(screen.getByText(/1 online · 1 idle · 1 busy/i)).toBeInTheDocument();
-    expect(screen.getByText(/1 stale/i)).toBeInTheDocument();
+    expect(screen.getByText("Online Staff")).toBeInTheDocument();
+    expect(screen.getByText("Active Load")).toBeInTheDocument();
+    expect(screen.getByText("Unassigned Queue")).toBeInTheDocument();
+    expect(screen.getByText("Stale (12h+)")).toBeInTheDocument();
+    expect(screen.getByText("1 idle")).toBeInTheDocument();
+    expect(screen.getByText("Needs attention")).toBeInTheDocument();
 
     // Switch period to This Month
     await user.click(screen.getByLabelText("Completed count period"));
